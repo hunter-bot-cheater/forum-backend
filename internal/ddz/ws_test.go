@@ -570,7 +570,7 @@ func (errBriefs) Briefs(context.Context, []uint) (map[uint]user.Brief, error) {
 	return nil, errors.New("库挂了")
 }
 
-// emptyBriefs 查得到人但没填昵称。
+// emptyBriefs 查得到人，但只有用户名、没设昵称。
 type emptyBriefs struct{}
 
 func (emptyBriefs) Briefs(_ context.Context, ids []uint) (map[uint]user.Brief, error) {
@@ -579,6 +579,13 @@ func (emptyBriefs) Briefs(_ context.Context, ids []uint) (map[uint]user.Brief, e
 		out[id] = user.Brief{ID: id, Username: "someone"}
 	}
 	return out, nil
+}
+
+// ghostBriefs 查不到这个人（比如账号已经被删）。
+type ghostBriefs struct{}
+
+func (ghostBriefs) Briefs(context.Context, []uint) (map[uint]user.Brief, error) {
+	return map[uint]user.Brief{}, nil
 }
 
 // TestNicknameFallbacks 昵称查不到不该让人坐不进来，用「玩家+编号」兜住。
@@ -595,9 +602,16 @@ func TestNicknameFallbacks(t *testing.T) {
 		t.Fatalf("查询失败时应当是 玩家7，实际 %q", got)
 	}
 
+	// 没设昵称就用用户名：直接显示「玩家8」等于把账号 id 写在牌桌上。
 	empty := NewWSHandler(NewManager(), nil, emptyBriefs{}, nil)
-	if got := empty.nickname(ctx, 8); got != "玩家8" {
-		t.Fatalf("昵称为空时应当是 玩家8，实际 %q", got)
+	if got := empty.nickname(ctx, 8); got != "someone" {
+		t.Fatalf("没设昵称时应当用用户名，实际 %q", got)
+	}
+
+	// 查不到人（账号已删）才用兜底名字。
+	ghost := NewWSHandler(NewManager(), nil, ghostBriefs{}, nil)
+	if got := ghost.nickname(ctx, 8); got != "玩家8" {
+		t.Fatalf("查不到账号时应当是 玩家8，实际 %q", got)
 	}
 
 	// REST 侧同一套规则。

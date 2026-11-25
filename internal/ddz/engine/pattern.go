@@ -1,5 +1,10 @@
 package engine
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 // Kind 是牌型。零值是 KindInvalid，所以「没判出来」天然就是无效。
 type Kind int
 
@@ -57,6 +62,69 @@ func (k Kind) String() string {
 	return "无效牌型"
 }
 
+// Code 返回给前端用的稳定英文标识。
+//
+// 协议里不能用中文：文案随时会改，前端也不该按中文做分支；也不能直接用
+// Kind 的整数值——那等于让前端背一份「4 是三带一」的对照表，将来插一种
+// 牌型就全错位。日志与报错文案仍走 String()。
+func (k Kind) Code() string {
+	switch k {
+	case KindSingle:
+		return "single"
+	case KindPair:
+		return "pair"
+	case KindTriple:
+		return "triple"
+	case KindTripleWithSingle:
+		return "triple_single"
+	case KindTripleWithPair:
+		return "triple_pair"
+	case KindStraight:
+		return "straight"
+	case KindConsecutivePairs:
+		return "consecutive_pairs"
+	case KindPlane:
+		return "plane"
+	case KindPlaneWithSingles:
+		return "plane_single"
+	case KindPlaneWithPairs:
+		return "plane_pair"
+	case KindFourWithTwo:
+		return "four_two"
+	case KindFourWithTwoPairs:
+		return "four_two_pair"
+	case KindBomb:
+		return "bomb"
+	case KindRocket:
+		return "rocket"
+	}
+	return "invalid"
+}
+
+// MarshalJSON 让 Kind 在协议里长成英文码。无效牌型也照常输出 "invalid"，
+// 前端拿到就知道这手牌不合法，不用再判断字段缺不缺。
+func (k Kind) MarshalJSON() ([]byte, error) {
+	return json.Marshal(k.Code())
+}
+
+// UnmarshalJSON 只认英文码，认不出就报错。
+//
+// 对端（用例里的客户端、回放数据）拿到的是 MarshalJSON 的输出，原样送回来
+// 就能解；反过来用整数值也接受的话，「4」到底是不是三带一就没人说得清了。
+func (k *Kind) UnmarshalJSON(data []byte) error {
+	var code string
+	if err := json.Unmarshal(data, &code); err != nil {
+		return err
+	}
+	for candidate := KindInvalid; candidate <= KindRocket; candidate++ {
+		if candidate.Code() == code {
+			*k = candidate
+			return nil
+		}
+	}
+	return fmt.Errorf("engine: 不认识的牌型 %q", code)
+}
+
 // Pattern 是一手牌的判定结果。
 //
 // Main 表示主牌有多长：顺子是张数、连对是对数、飞机是三张的组数，
@@ -64,10 +132,14 @@ func (k Kind) String() string {
 // 所以 5 张的顺子压不了 6 张的顺子。
 // High 是主牌里最大的那个 Value，同型同长时只比它。
 type Pattern struct {
-	Kind  Kind
-	Main  int
-	High  int
-	Cards []Card
+	// Kind 序列化成英文码，见 Kind.MarshalJSON。
+	Kind Kind `json:"kind"`
+	// Main 是主牌长度：顺子按张数、连对按对数、飞机按三张的组数。
+	Main int `json:"main"`
+	// High 是比大小用的那一项：单张/对子/三张是点数，顺子与连对是末值。
+	High int `json:"high"`
+	// Cards 是这手牌本身，前端照着原样画到桌上。
+	Cards []Card `json:"cards"`
 }
 
 // Beats 判断 p 能不能压过场上已有的 last。

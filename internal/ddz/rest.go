@@ -210,8 +210,13 @@ func (h *Handler) nickname(ctx context.Context, userID uint) string {
 		return fallbackName(userID)
 	}
 	brief, ok := briefs[userID]
-	if !ok || brief.Nickname == "" {
+	if !ok {
 		return fallbackName(userID)
 	}
-	return brief.Nickname
+	// 没设昵称的人用用户名顶上：注册时只填了用户名，直接显示「玩家 47」
+	// 等于把账号 id 写在牌桌上。
+	if name := brief.DisplayName(); name != "" {
+		return name
+	}
+	return fallbackName(userID)
 }

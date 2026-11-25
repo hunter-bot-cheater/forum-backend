@@ -1,6 +1,9 @@
 package engine
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 // hand 把「555666」这种牌面串转成手牌，供表驱动用例直接写直观的输入。
 //
@@ -236,5 +239,57 @@ func TestBeatsInvalid(t *testing.T) {
 	}
 	if (Pattern{}).Beats(pair) {
 		t.Fatalf("零值 Pattern 不该压过任何牌")
+	}
+}
+
+// TestPatternJSONShape 牌型是直接广播给前端的，字段名与 kind 的写法属于协议。
+//
+// kind 必须是英文码而不是整数：整数等于让前端背一份「4 是三带一」的对照表，
+// 将来插一种牌型就全错位。
+func TestPatternJSONShape(t *testing.T) {
+	pattern, ok := Parse(hand(t, "34567"))
+	if !ok {
+		t.Fatal("34567 应当是顺子")
+	}
+
+	data, err := json.Marshal(pattern)
+	if err != nil {
+		t.Fatalf("序列化失败：%v", err)
+	}
+
+	var decoded map[string]any
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("反解失败：%v", err)
+	}
+	if got := decoded["kind"]; got != "straight" {
+		t.Fatalf("kind 应当是 straight，实际 %v", got)
+	}
+	for _, key := range []string{"main", "high", "cards"} {
+		if _, exists := decoded[key]; !exists {
+			t.Fatalf("缺字段 %s：%s", key, data)
+		}
+	}
+
+	// 原样送回来要能解成同一个牌型。
+	var restored Pattern
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatalf("回解失败：%v", err)
+	}
+	if restored.Kind != pattern.Kind || restored.Main != pattern.Main || restored.High != pattern.High {
+		t.Fatalf("回解之后不一致：%+v vs %+v", restored, pattern)
+	}
+	if len(restored.Cards) != len(pattern.Cards) {
+		t.Fatalf("牌数不一致：%d vs %d", len(restored.Cards), len(pattern.Cards))
+	}
+
+	// 不认识的码要报错，不能默默当成无效牌型。
+	if err := json.Unmarshal([]byte(`{"kind":"flush"}`), &restored); err == nil {
+		t.Fatal("不认识的牌型码应当报错")
+	}
+
+	// 零值也要能解：前端拿到 "invalid" 就知道这手不合法。
+	invalid := KindInvalid
+	if data, err := json.Marshal(invalid); err != nil || string(data) != `"invalid"` {
+		t.Fatalf("零值应当序列化成 invalid，实际 %s（%v）", data, err)
 	}
 }

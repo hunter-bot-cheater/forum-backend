@@ -252,9 +252,18 @@ func TestRestCreateTableBadJSON(t *testing.T) {
 func TestRestNicknameFallback(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	for name, briefs := range map[string]UserBriefs{"查询失败": errBriefs{}, "昵称为空": emptyBriefs{}, "没接服务": nil} {
+	cases := map[string]struct {
+		briefs UserBriefs
+		want   string
+	}{
+		"查询失败":  {briefs: errBriefs{}, want: "玩家5"},
+		"只有用户名": {briefs: emptyBriefs{}, want: "someone"},
+		"查不到人":  {briefs: ghostBriefs{}, want: "玩家5"},
+		"没接服务":  {briefs: nil, want: "玩家5"},
+	}
+	for name, c := range cases {
 		manager := NewManager()
-		handler := NewHandler(manager, briefs)
+		handler := NewHandler(manager, c.briefs)
 		router := gin.New()
 		router.Use(func(c *gin.Context) { c.Set("userID", uint(5)) })
 		router.POST("/api/ddz/tables", handler.CreateTable)
@@ -271,8 +280,8 @@ func TestRestNicknameFallback(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s 时应当建出 1 号桌", name)
 		}
-		if got := table.Snapshot(Spectator).Players[0].Nickname; got != "玩家5" {
-			t.Fatalf("%s 时昵称应当是 玩家5，实际 %q", name, got)
+		if got := table.Snapshot(Spectator).Players[0].Nickname; got != c.want {
+			t.Fatalf("%s 时昵称应当是 %q，实际 %q", name, c.want, got)
 		}
 	}
 }
