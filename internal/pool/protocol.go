@@ -1,9 +1,7 @@
 package pool
 
 import (
-	"encoding/json"
-	"time"
-
+	"forum-backend/internal/gamekit"
 	"forum-backend/internal/pool/sim"
 )
 
@@ -12,29 +10,26 @@ import (
 // 统一信封：type 定路由，seq 用于「请求—应答」配对，ts 让客户端算延迟。
 // 不用裸结构体是因为将来加观战、加表情、加聊天都是同一个连接，
 // 每加一种消息就多一个顶层字段的话，解析逻辑会变成一堆 if。
-
-// 聊天的两条硬约束：正文字符上限，与同一座位两次发言的最小间隔。
 //
-// 上限按**字符**算而不是字节：一句中文 20 个字是 60 字节，按字节限长
-// 会把正常中文截成半句。120 字够说清一件事，也不至于把面板撑成小作文。
-// 间隔取 700ms 是「手快连发两句没问题、按住回车刷不了屏」的量级。
-const (
-	chatMaxRunes = 120
-	chatInterval = 700 * time.Millisecond
-)
+// 信封本身、错误包体、聊天约束都住在 internal/gamekit，斗地主用同一份；
+// 这里只留台球专属的消息体。
+
+// 同一座位两次发言的最小间隔：手快连发两句没问题、按住回车刷不了屏。
+// 正文清洗与长度上限在 gamekit.CleanChat 里，两个游戏共用。
+const chatInterval = gamekit.ChatInterval
 
 // 下行消息类型。
 const (
-	MsgJoined = "joined" // 进房成功，带座位与本局配置
-	MsgState  = "state"  // 完整快照，进房、重连、观战统一用这一条
-	MsgTurn   = "turn"   // 换人，带读秒截止时间
-	MsgShot   = "shot"   // 一杆的结果：轨迹、事件、终局球位
-	MsgFoul   = "foul"   // 犯规说明
-	MsgResult = "result" // 结算
-	MsgPeer   = "peer"   // 对手状态：joined / left / offline / declined
-	MsgAim    = "aim"    // 一方正在瞄准：角度与力度，实时转给对面与观战者
-	MsgChat   = "chat"   // 对局内的一条聊天（文字或表情）
-	MsgError  = "error"  // 业务错误，seq 与请求配对
+	MsgJoined = "joined"          // 进房成功，带座位与本局配置
+	MsgState  = "state"           // 完整快照，进房、重连、观战统一用这一条
+	MsgTurn   = "turn"            // 换人，带读秒截止时间
+	MsgShot   = "shot"            // 一杆的结果：轨迹、事件、终局球位
+	MsgFoul   = "foul"            // 犯规说明
+	MsgResult = "result"          // 结算
+	MsgPeer   = "peer"            // 对手状态：joined / left / offline / declined
+	MsgAim    = "aim"             // 一方正在瞄准：角度与力度，实时转给对面与观战者
+	MsgChat   = gamekit.TypeChat  // 对局内的一条聊天（文字或表情）
+	MsgError  = gamekit.TypeError // 业务错误，seq 与请求配对
 )
 
 // 上行消息类型。
@@ -70,24 +65,11 @@ const (
 	CloseMatchGone = 4004
 )
 
-// Message 是下行信封。
-type Message struct {
-	Type string `json:"type"`
-	Seq  int    `json:"seq,omitempty"`
-	TS   int64  `json:"ts"`
-	Data any    `json:"data,omitempty"`
-}
+// Message 是下行信封。实现在 gamekit，别名让 Match、Handler 与前端协议层都不用改。
+type Message = gamekit.Envelope
 
 // ClientMessage 是上行信封。Data 交给各命令自己解，信封层不关心它的形状。
-//
-// Data 必须是 json.RawMessage 而不是 []byte：后者在 encoding/json 里
-// 对应的是 base64 字符串，客户端发对象过来会直接解不动。
-type ClientMessage struct {
-	Type string          `json:"type"`
-	Seq  int             `json:"seq"`
-	TS   int64           `json:"ts"`
-	Data json.RawMessage `json:"data,omitempty"`
-}
+type ClientMessage = gamekit.ClientMessage
 
 // JoinedData 是进房成功的应答。
 type JoinedData struct {
@@ -161,11 +143,8 @@ type AimData struct {
 	B     float64 `json:"b"`
 }
 
-// ErrorData 是业务错误。Code 是稳定标识，Message 是给玩家看的中文。
-type ErrorData struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
+// ErrorData 是业务错误。实现在 gamekit，别名让 ws.go 的错误组装保持原样。
+type ErrorData = gamekit.ErrorData
 
 // ChatData 是对局内的一条聊天。
 //
@@ -191,5 +170,5 @@ const (
 	ErrCodeSeatTaken    = "seat_taken"
 	ErrCodeNotInHand    = "not_ball_in_hand"
 	ErrCodeIllegalPlace = "illegal_placement"
-	ErrCodeInternal     = "internal"
+	ErrCodeInternal     = gamekit.CodeInternal
 )

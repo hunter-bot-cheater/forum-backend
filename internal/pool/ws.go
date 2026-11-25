@@ -6,12 +6,11 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
+	"forum-backend/internal/gamekit"
 	"forum-backend/internal/pool/sim"
 	"forum-backend/internal/ws"
 	"forum-backend/pkg/jwt"
@@ -76,7 +75,7 @@ func (h *WSHandler) Serve(c *gin.Context) {
 	}
 
 	wsConn := newWSConn(conn)
-	go wsConn.writeLoop()
+	go wsConn.WriteLoop()
 	// readLoop 返回之后必须把连接关掉：hijack 之后的连接不会被 net/http 回收，
 	// 不关的话 writeLoop 要等下一次 ping 写失败才退出，fd 与协程会多挂一分钟。
 	defer wsConn.Close()
@@ -112,7 +111,7 @@ func (h *WSHandler) Serve(c *gin.Context) {
 	}
 
 	// 读循环占住当前协程，直到连接断开。
-	wsConn.readLoop(func(msg ClientMessage) { h.dispatch(match, seat, wsConn, msg) })
+	wsConn.ReadLoop(func(msg ClientMessage) { h.dispatch(match, seat, wsConn, msg) })
 
 	// 走到这里说明连接断了。玩家不调 Leave：网络抖动不该直接判负，
 	// 对局继续按读秒走，重连上来会拿到一份完整快照。
@@ -200,15 +199,10 @@ func (h *WSHandler) dispatch(match *Match, seat Seat, conn *wsConn, msg ClientMe
 		if err := json.Unmarshal(msg.Data, &payload); err != nil {
 			return
 		}
-		text := strings.TrimSpace(payload.Text)
+		// 去空白、按字符截断都在 gamekit.CleanChat 里，斗地主用的是同一份。
+		text := gamekit.CleanChat(payload.Text)
 		if text == "" {
 			return
-		}
-		// 超长按字符截断而不是整条丢弃：发长文的多半是手滑粘贴，
-		// 前面 120 字通常就是他想说的那句话，截断比不发有用。
-		runes := []rune(text)
-		if len(runes) > chatMaxRunes {
-			text = string(runes[:chatMaxRunes])
 		}
 		match.RelayChat(seat, text)
 
@@ -289,12 +283,7 @@ func messageOf(err error) string {
 
 // errorMessage 造一条错误回执，seq 与请求配对，前端据此把提示挂到对应操作上。
 func errorMessage(seq int, code, text string) Message {
-	return Message{
-		Type: MsgError,
-		Seq:  seq,
-		TS:   time.Now().UnixMilli(),
-		Data: ErrorData{Code: code, Message: text},
-	}
+	return gamekit.ErrorEnvelope(seq, code, text)
 }
 
 // clampSpin 把加塞量收进 [-1, 1]，与 Shoot 那边的口径一致。

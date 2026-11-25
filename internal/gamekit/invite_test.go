@@ -1,4 +1,4 @@
-package pool
+package gamekit
 
 import (
 	"errors"
@@ -168,5 +168,65 @@ func TestCancelOutgoingMarksPendingExpired(t *testing.T) {
 	kept, _ := registry.Get(other.ID)
 	if kept.Status != InvitePending {
 		t.Errorf("别人的邀请被误改：%q", kept.Status)
+	}
+}
+
+// TestGetReportsMissing 不存在的 id 直接返回 false，别让调用方以为拿到了一条空邀请。
+func TestGetReportsMissing(t *testing.T) {
+	registry := newTestInvites(time.Unix(1500, 0))
+	if _, ok := registry.Get("not-a-real-id"); ok {
+		t.Fatal("不存在的邀请应当返回 false")
+	}
+}
+
+// TestGetMarksExpiredOnFirstLook 过期后第一次查就该把状态标成 expired。
+// 这条用例不先走 PendingFor：那条路会顺手标掉，Get 自己的分支就测不到了。
+func TestGetMarksExpiredOnFirstLook(t *testing.T) {
+	now := time.Unix(1600, 0)
+	registry := newTestInvites(now)
+	invite, err := registry.Create(1, 2, 10, "000001")
+	if err != nil {
+		t.Fatalf("建邀请失败：%v", err)
+	}
+
+	registry.nowFunc = func() time.Time { return now.Add(InviteTTL + time.Second) }
+	got, ok := registry.Get(invite.ID)
+	if !ok {
+		t.Fatal("刚过期还应当能查到，好回一句「邀请已失效」")
+	}
+	if got.Status != InviteExpired {
+		t.Fatalf("状态应当被标成 %s，实际 %s", InviteExpired, got.Status)
+	}
+}
+
+// TestPendingForSortsNewestFirst 同时收到多条时按时间倒序。
+// 现在 Create 会挡住同一个发起人的第二条，所以换个人发；排序逻辑是给
+// 「将来放开同时收多条」留的，行为得先钉住。
+func TestPendingForSortsNewestFirst(t *testing.T) {
+	now := time.Unix(1700, 0)
+	registry := newTestInvites(now)
+
+	if _, err := registry.Create(1, 9, 10, "000001"); err != nil {
+		t.Fatalf("第一条邀请失败：%v", err)
+	}
+	registry.nowFunc = func() time.Time { return now.Add(10 * time.Second) }
+	if _, err := registry.Create(2, 9, 11, "000002"); err != nil {
+		t.Fatalf("第二条邀请失败：%v", err)
+	}
+	registry.nowFunc = func() time.Time { return now.Add(20 * time.Second) }
+	if _, err := registry.Create(3, 9, 12, "000003"); err != nil {
+		t.Fatalf("第三条邀请失败：%v", err)
+	}
+
+	// map 的遍历顺序是随机的，三条一起排才真正走一遍交换逻辑。
+	pending := registry.PendingFor(9)
+	if len(pending) != 3 {
+		t.Fatalf("应当有 3 条待接受邀请，实际 %d 条", len(pending))
+	}
+	want := []uint{12, 11, 10}
+	for i, id := range want {
+		if pending[i].MatchID != id {
+			t.Fatalf("第 %d 条应当是 %d，实际 %d", i, id, pending[i].MatchID)
+		}
 	}
 }
