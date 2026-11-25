@@ -10,10 +10,12 @@ import "fmt"
 type Trick struct {
 	seats    int
 	hands    [][]Card
+	plays    []int
 	current  int
 	lastSeat int
 	last     Pattern
 	passes   int
+	bombs    int
 	over     bool
 	winner   int
 }
@@ -32,6 +34,10 @@ type TrickView struct {
 	Passes int `json:"passes"`
 	// Counts 是每家剩余手牌张数。
 	Counts []int `json:"counts"`
+	// Plays 是每家出过几手牌（过牌不算），结算时判春天用。
+	Plays []int `json:"plays"`
+	// Bombs 是这一局出过的炸弹数，王炸也算一个。
+	Bombs int `json:"bombs"`
 	// Over 表示这局已经有人出完。
 	Over bool `json:"over"`
 	// Winner 是赢家座位，未结束时为 -1。
@@ -67,6 +73,7 @@ func NewTrick(hands [][]Card, first int) (*Trick, error) {
 	return &Trick{
 		seats:    seats,
 		hands:    copied,
+		plays:    make([]int, seats),
 		current:  first,
 		lastSeat: -1,
 		winner:   -1,
@@ -104,6 +111,11 @@ func (t *Trick) Play(seat int, cards []Card) error {
 	}
 
 	t.hands[seat] = rest
+	t.plays[seat]++
+	// 炸弹与王炸都算一手翻倍，这里只累计个数，倍数留给结算算。
+	if pattern.Kind == KindBomb || pattern.Kind == KindRocket {
+		t.bombs++
+	}
 	t.last = pattern
 	t.lastSeat = seat
 	t.passes = 0
@@ -151,6 +163,16 @@ func (t *Trick) Hand(seat int) []Card {
 	return hand
 }
 
+// Plays 返回 seat 出过几手牌，过牌不算。结算判春天与反春天靠它。
+func (t *Trick) Plays(seat int) int {
+	return t.plays[seat]
+}
+
+// Bombs 返回这一局出过的炸弹数，王炸也算一个。
+func (t *Trick) Bombs() int {
+	return t.bombs
+}
+
 // Over 表示已经有人出完手牌。
 func (t *Trick) Over() bool {
 	return t.over
@@ -168,8 +190,10 @@ func (t *Trick) Winner() (seat int, ok bool) {
 // 调用方拿去改不会动到状态机内部。
 func (t *Trick) Snapshot() TrickView {
 	counts := make([]int, t.seats)
+	plays := make([]int, t.seats)
 	for seat := 0; seat < t.seats; seat++ {
 		counts[seat] = len(t.hands[seat])
+		plays[seat] = t.plays[seat]
 	}
 	view := TrickView{
 		Current:  t.current,
@@ -177,6 +201,8 @@ func (t *Trick) Snapshot() TrickView {
 		LastSeat: t.lastSeat,
 		Passes:   t.passes,
 		Counts:   counts,
+		Plays:    plays,
+		Bombs:    t.bombs,
 		Over:     t.over,
 		Winner:   t.winner,
 	}

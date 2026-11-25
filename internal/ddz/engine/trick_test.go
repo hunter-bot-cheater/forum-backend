@@ -157,6 +157,25 @@ func TestTrickRejectsOutOfTurnAndUnknownCard(t *testing.T) {
 	}
 }
 
+// TestTrickRejectsEmptyPlay 出一个空数组是客户端的常见误发，要直接拒绝，
+// 不能当成「过牌」混过去（过牌是另一条语义，领出方根本没这个选项）。
+func TestTrickRejectsEmptyPlay(t *testing.T) {
+	trick := mustTrick(t, [][]Card{
+		{spade(9), spade(3)},
+		{spade(10), spade(5)},
+	}, 0)
+
+	if err := trick.Play(0, nil); err == nil {
+		t.Fatal("出空牌应当被拒绝")
+	}
+	if err := trick.Play(0, []Card{}); err == nil {
+		t.Fatal("出空切片应当被拒绝")
+	}
+	if got := trick.Snapshot().Current; got != 0 {
+		t.Fatalf("被拒之后仍该轮到 0 号位，实际 %d", got)
+	}
+}
+
 // TestTrickRejectsInvalidPattern 两张不同点数的单牌不成牌型，要拒绝。
 func TestTrickRejectsInvalidPattern(t *testing.T) {
 	trick := mustTrick(t, [][]Card{
