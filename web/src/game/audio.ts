@@ -60,14 +60,146 @@ function makeNoise(ctx: AudioContext): AudioBuffer {
   return buffer
 }
 
+// ===== 背景音乐 =====
+//
+// 这里放的是一段用振荡器排出来的循环小曲，不是音频文件。
+//
+// 以前这一层是「两个低频正弦 + 一层低通噪声」，玩家听完的原话是
+// 「背景音乐目前是噪声」——准确：那两个正弦固定在 A2/E3 不动，噪声填缝，
+// 听起来就是电流嗡声。现在改成真的有旋律、有低音、有鼓点的循环。
+//
+// 仍然不放 mp3，理由和音效一样：不引版权音源、包里不多几十 MB。
+// 代价是只能用合成器音色、编曲也简单——听得出调、不刺耳、能一直听，就够了。
+//
+// 两首曲子都按「每小节 8 个八分音符」写，一行为一小节：
+//   旋律：音名（A4 / F#5），'.' 休止，'-' 延音（接着上一个音）
+//   和弦：根音（D 大调 / 小调加 m），低音与和弦垫都从它推
+//   鼓： 每拍一个字符，x = 底鼓，w = 木鱼，h = 沙锤，'.' 不敲
+
+export type MusicTrack = 'pool' | 'ddz'
+
+// 每小节 8 拍（八分音符）。所有表都按这个数写。
+export const BEATS_PER_BAR = 8
+// 音乐总音量。相对音效低一档：对局里该听见的是撞击声，音乐只是垫底。
+const MUSIC_GAIN = 0.45
+
+// 音名到 MIDI：C4 = 60。只认音名 + 可选 # + 八度这种写法，
+// 表是写死的常量，写错就是 NaN、当场听出来，不做额外容错。
+const SEMITONE: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }
+
+// 音名到 MIDI：C4 = 60。只认音名 + 可选 # + 八度这种写法。
+// 认不出返回 null——曲子是写死的常量，写错了应该在用例里当场红，
+// 而不是悄悄弹成中央 C。
+export function parseNote(name: string): number | null {
+  const match = /^([A-G])(#?)(\d)$/.exec(name)
+  if (!match) {
+    return null
+  }
+  return 12 * (Number(match[3]) + 1) + SEMITONE[match[1]] + (match[2] === '#' ? 1 : 0)
+}
+
+function midiOf(name: string): number {
+  return parseNote(name) ?? 60
+}
+
+function midiToFreq(midi: number): number {
+  return 440 * 2 ** ((midi - 69) / 12)
+}
+
+// chordOf 把 'D' / 'Bm' 拆成根音与三度的半音数：大调 4、小调 3。
+// 和弦垫只铺根音、三度、五度三个音，正好够听出大小调。
+function chordOf(name: string): { root: number; third: number } {
+  const minor = name.endsWith('m')
+  return { root: midiOf(minor ? name.slice(0, -1) : name), third: minor ? 3 : 4 }
+}
+
+// MusicDef 是一首曲子：速度、三张表，外加两三个音色开关。
+export interface MusicDef {
+  bpm: number
+  melody: string[]
+  chords: string[]
+  drums: string[]
+  // leadGain 是旋律音的单音音量，快曲子要压一点，不然盖过鼓。
+  leadGain: number
+  // pad 决定要不要铺持续和弦：慢曲子铺了是空气，快曲子铺了是一团糊。
+  pad: boolean
+  // bassFifth 决定第五拍要不要补一个五度，让低音走起来。
+  bassFifth: boolean
+}
+
+// MUSIC 是曲库。台球要安静（一局好几分钟，节奏不能被音乐拽着走），
+// 斗地主要热闹（一局几十秒，安静了像卡住）。
+export const MUSIC: Record<MusicTrack, MusicDef> = {
+  pool: {
+    // 76 BPM 的慢板，Am - F - C - G 四个和弦循环，旋律取自 A 小调五声音阶。
+    // 只有和弦垫、低音和旋律，**一件打击乐都不放**：台球厅里没人打拍子，
+    // 而沙锤/木鱼都是用噪声合成的，在这首安静曲子里它们就是唯一的噪声来源
+    // （玩家反馈「背景音乐是噪声」，指的就是这条沙沙声）。
+    // 去掉之后整首只剩纯乐音，音量反而可以抬一点。
+    bpm: 76,
+    melody: [
+      'A4 . C5 . E5 . D5 -',
+      'C5 . A4 . G4 - . .',
+      'E5 . G5 . E5 . D5 .',
+      'D5 . B4 . G4 - . .',
+    ],
+    chords: ['Am', 'F', 'C', 'G'],
+    drums: ['........', '........', '........', '........'],
+    leadGain: 0.2,
+    pad: true,
+    bassFifth: true,
+  },
+  ddz: {
+    // 138 BPM，D 大调五声音阶（D E F# A B）——五声音阶天生带中国味，
+    // 配上木鱼与底鼓就是斗地主那种「热闹但不吵」的底色。
+    // 八小节一段：前四小节起、后四小节落，接上一遍循环不突兀。
+    bpm: 138,
+    melody: [
+      'D5 . E5 F#5 A5 . F#5 E5',
+      'D5 - . B4 A4 - . .',
+      'F#5 . A5 . B5 . A5 F#5',
+      'E5 - . . D5 - . .',
+      'D5 E5 F#5 A5 B5 - A5 F#5',
+      'A5 . F#5 E5 D5 - . .',
+      'B5 . A5 . F#5 . E5 D5',
+      'E5 . D5 - . . . .',
+    ],
+    chords: ['D', 'G', 'Bm', 'A', 'D', 'G', 'A', 'D'],
+    drums: [
+      'x.w.x.w.',
+      'x..hx.w.',
+      'x.w.x.w.',
+      'x..hx.w.',
+      'x.w.x.w.',
+      'x..hx.w.',
+      'x.w.x.w.',
+      'x..hx.ww',
+    ],
+    leadGain: 0.16,
+    pad: false,
+    bassFifth: true,
+  },
+}
+
 // Sfx 是一套最小的合成器。做成类而不是一堆裸函数，是为了把 ctx、噪声 buffer、
-// 环境音这几样状态收在一处——它们必须共享同一个 AudioContext。
+// 音乐调度器这几样状态收在一处——它们必须共享同一个 AudioContext。
 class Sfx {
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
   private noise: AudioBuffer | null = null
-  private ambienceStarted = false
   private enabledFlag = readEnabled()
+
+  // 音乐调度器的状态。
+  // musicTrack 是「页面想要的曲子」，由页面在挂载时设置、离开时置空；
+  // 真正发声还要等 unlock()（浏览器不许没有手势就出声）。
+  private musicTrack: MusicTrack | null = null
+  private musicBus: GainNode | null = null
+  // 总线末尾的低通。单独留一个引用是为了 stopMusic 时一起断开：
+  // 只断 bus 的话它仍然挂在 master 上，反复进出对局会攒下一串空滤波器。
+  private musicTop: BiquadFilterNode | null = null
+  private musicTimer: ReturnType<typeof setInterval> | null = null
+  private musicStep = 0
+  private musicNext = 0
 
   get enabled(): boolean {
     return this.enabledFlag
@@ -75,8 +207,8 @@ class Sfx {
 
   // setEnabled 开关总音量并记住选择。
   //
-  // 关掉要顺手停掉环境音：只把 master 拉到 0 的话，那几个振荡器还在跑，
-  // 手机上一次对局要耗掉百分之几的电。
+  // 关掉要顺手停掉音乐：只把 master 拉到 0 的话，调度器还在跑，
+  // 手机上一次对局要耗掉百分之几的电，而且下次打开会从「已经播到第几拍」接着响。
   setEnabled(on: boolean) {
     this.enabledFlag = on
     try {
@@ -88,16 +220,16 @@ class Sfx {
       this.unlock()
       return
     }
-    this.stopAmbience()
+    this.stopMusic()
   }
 
-  // suspend 停掉环境音并释放 context。
+  // suspend 停掉音乐并释放 context。
   //
-  // 离开对局页必须调它：那层垫音是这一页的氛围，回到大厅还在响就成了
+  // 离开对局页必须调它：那首循环是这一页的氛围，回到大厅还在响就成了
   // 「关不掉的背景音乐」。释放之后下次 unlock 会重新建一套，不用额外收拾。
   suspend() {
-    this.stopAmbience()
-    // 没有起过环境音（一直静音、或还没解锁）时 context 可能还在：
+    this.stopMusic()
+    // 没有起过音乐（一直静音、或还没解锁）时 context 可能还在：
     // 一并关掉，别让手机上留一个常驻的音频线程。
     if (!this.ctx) {
       return
@@ -106,12 +238,13 @@ class Sfx {
     this.ctx = null
     this.master = null
     this.noise = null
+    this.musicBus = null
     void ctx.close()
   }
 
-  // unlock 在第一次用户手势时调用：建 context、恢复它、起环境音。
+  // unlock 在第一次用户手势时调用：建 context、恢复它、起音乐。
   //
-  // 重复调用是安全的（手势监听会一直挂着）：ctx 已存在、环境音已在播都直接返回。
+  // 重复调用是安全的（手势监听会一直挂着）：ctx 已存在、音乐已在播都直接返回。
   unlock() {
     const ctx = this.ensure()
     if (!ctx) {
@@ -121,7 +254,25 @@ class Sfx {
       void ctx.resume()
     }
     if (this.enabledFlag) {
-      this.startAmbience()
+      this.startMusic()
+    }
+  }
+
+  // setMusic 指定这一页放哪首曲子，传 null 表示不要音乐。
+  //
+  // 页面挂载时调（这时候不许出声，记下来就行），第一次手势 unlock() 之后
+  // 才真的响；离开页面调 setMusic(null) 或 suspend()。
+  setMusic(track: MusicTrack | null) {
+    if (this.musicTrack === track) {
+      return
+    }
+    this.musicTrack = track
+    this.stopMusic()
+    // 只在 context 已经存在（页面上已经有过手势）时才真的起。
+    // 挂载时调 setMusic 不该顺手建 context：Chrome 会对「没有手势就建
+    // AudioContext」在控制台留一条警告，虽然不出声，但看着像出了错。
+    if (track && this.enabledFlag && this.ctx) {
+      this.unlock()
     }
   }
 
@@ -332,83 +483,310 @@ class Sfx {
     return ctx
   }
 
-  // startAmbience 起环境音：一层很低的持续垫音加一点房间底噪。
+  // startMusic 起背景音乐：把第一拍排进时间轴，然后交给 setInterval 续排。
   //
   // 音量刻意压到「关掉时才注意到刚才有声音」的程度：这是对局，不是听歌。
-  private startAmbience() {
-    if (this.ambienceStarted) {
+  private startMusic() {
+    if (this.musicTimer !== null) {
+      return
+    }
+    const track = this.musicTrack
+    if (!track) {
       return
     }
     const ctx = this.ensure()
-    if (!ctx || !this.master || !this.noise) {
+    if (!ctx || !this.master) {
       return
     }
-    // 还没解锁（表盘上没有过手势）就先不起：此刻 start 不会出声，
-    // 反而会把 ambienceStarted 置真，之后永远起不来。
+    // 还没解锁（页面上没有过手势）就先不起：此刻排进去的音符不会出声，
+    // 反而会把调度状态弄乱，之后永远起不来。
     if (ctx.state === 'suspended') {
       return
     }
-    this.ambienceStarted = true
-    const now = ctx.currentTime
-    const bus = ctx.createGain()
-    bus.gain.setValueAtTime(0.0001, now)
-    bus.gain.exponentialRampToValueAtTime(0.05, now + 2)
-    bus.connect(this.master)
+    if (!this.musicBus) {
+      const bus = ctx.createGain()
+      bus.gain.value = MUSIC_GAIN
+      // 总线末尾挂一个 4.5kHz 的低通。
+      //
+      // 木鱼与沙锤是噪声合成的，频谱一直铺到十几 kHz；手机小喇叭在中高频段
+      // 效率极低，那一段放出来就是一条「嘶——」的底噪，听着不像乐器，
+      // 像电流声。旋律最高的音是 B5（988Hz）、二次谐波也就 2kHz 出头，
+      // 低通切在 4.5k 削掉的全是噪声成分，乐音一点不损失。
+      const top = ctx.createBiquadFilter()
+      top.type = 'lowpass'
+      top.frequency.value = 4500
+      top.Q.value = 0.6
+      bus.connect(top)
+      top.connect(this.master)
+      this.musicBus = bus
+      this.musicTop = top
+    }
+    this.musicStep = 0
+    this.musicNext = ctx.currentTime + 0.12
+    const tick = () => this.pumpMusic()
+    tick()
+    // 60ms 一跳、每次提前 0.25 秒排：这个余量足够扛住主线程卡顿，
+    // 又不会因为排得太远而在暂停/切歌时留下一串已经定好时间的音符。
+    this.musicTimer = setInterval(tick, 60)
+  }
 
-    // 垫音：A2 与 E3 两个正弦，慢速颤音让它不呆板。
-    const freqs = [110, 164.81]
-    const lfo = ctx.createOscillator()
-    lfo.frequency.value = 0.07
-    const lfoGain = ctx.createGain()
-    lfoGain.gain.value = 0.012
-    lfo.connect(lfoGain)
-    lfoGain.connect(bus.gain)
-    lfo.start(now)
-    for (const freq of freqs) {
-      const osc = ctx.createOscillator()
-      osc.type = 'sine'
-      osc.frequency.value = freq
-      const g = ctx.createGain()
-      g.gain.value = 0.5
-      const filter = ctx.createBiquadFilter()
-      filter.type = 'lowpass'
-      filter.frequency.value = 420
-      osc.connect(g)
-      g.connect(filter)
-      filter.connect(bus)
-      osc.start(now)
+  // pumpMusic 把「接下来 0.25 秒内该响的拍子」一次性排进时间轴。
+  //
+  // 用「提前排 + 定时器只负责续排」而不是每个音符一个 setTimeout：
+  // 定时器精度只有几十毫秒且会被主线程卡住，直接排进 AudioContext 的音符
+  // 由音频线程按采样精度触发，这一点决定了鼓点听不听得出来是机器。
+  private pumpMusic() {
+    const ctx = this.ctx
+    const track = this.musicTrack
+    const bus = this.musicBus
+    if (!ctx || !track || !bus) {
+      return
+    }
+    const def = MUSIC[track]
+    const stepDur = 60 / (def.bpm * 2)
+    const horizon = ctx.currentTime + 0.25
+    // 标签页切到后台时定时器会被节流到 1 秒一次，回来时 nextTime 已经落在过去，
+    // 若照排就会把十几拍挤进同一瞬间（听感是「哗」一声）。落到过去太多就重新对齐，
+    // 丢掉那几拍，曲子继续往下走。
+    if (this.musicNext < ctx.currentTime - 0.05) {
+      this.musicNext = ctx.currentTime + 0.05
+    }
+    let guard = 0
+    while (this.musicNext < horizon && guard < 64) {
+      this.scheduleStep(def, this.musicStep, this.musicNext, stepDur, bus)
+      this.musicNext += stepDur
+      this.musicStep = (this.musicStep + 1) % (def.melody.length * BEATS_PER_BAR)
+      guard += 1
+    }
+  }
+
+  // scheduleStep 排一拍：旋律、低音、和弦、鼓各看自己那张表。
+  private scheduleStep(
+    def: MusicDef,
+    step: number,
+    when: number,
+    stepDur: number,
+    bus: GainNode,
+  ) {
+    const bar = Math.floor(step / BEATS_PER_BAR) % def.melody.length
+    const beat = step % BEATS_PER_BAR
+
+    // 旋律：本拍不是休止也不是延音才起音，长度一直延到下一个音或小节末。
+    const tokens = def.melody[bar].split(' ')
+    const token = tokens[beat]
+    if (token && token !== '.' && token !== '-') {
+      let hold = 1
+      while (beat + hold < BEATS_PER_BAR && tokens[beat + hold] === '-') {
+        hold += 1
+      }
+      this.lead(when, midiToFreq(midiOf(token)), stepDur * hold * 0.92, def.leadGain, bus)
     }
 
-    // 底噪：极低的低通噪声，把「垫音」和「完全静音」之间那道台阶填掉。
+    // 低音：每小节第一拍根音、第五拍五度。两个点就够撑住和声了。
+    const chord = chordOf(def.chords[bar])
+    if (beat === 0) {
+      this.bass(when, midiToFreq(chord.root - 12), stepDur * 3.6, bus)
+    } else if (beat === 4 && def.bassFifth) {
+      this.bass(when, midiToFreq(chord.root - 5), stepDur * 2, bus)
+    }
+
+    // 和弦垫：只有慢曲子用，快曲子铺上去会糊成一团。
+    if (def.pad && beat === 0) {
+      this.pad(when, chord.root, chord.third, stepDur * BEATS_PER_BAR, bus)
+    }
+
+    // 鼓：'x' 是底鼓、'w' 是木鱼（斗地主那种敲一下）、'h' 是轻的沙锤。
+    const hit = def.drums[bar] ? def.drums[bar][beat] : undefined
+    if (hit === 'x') {
+      this.kick(when, bus)
+    } else if (hit === 'w') {
+      this.woodblock(when, bus)
+    } else if (hit === 'h') {
+      this.shaker(when, bus)
+    }
+  }
+
+  // stopMusic 停掉音乐调度器并断开总线。
+  //
+  // 只清定时器不够：已经排进时间轴、未来 0.25 秒内的音符还会响，
+  // 所以总线要一起断开。下次 startMusic 会新建一条总线。
+  private stopMusic() {
+    if (this.musicTimer !== null) {
+      clearInterval(this.musicTimer)
+      this.musicTimer = null
+    }
+    this.musicStep = 0
+    this.musicNext = 0
+    if (this.musicBus) {
+      this.musicBus.disconnect()
+      this.musicBus = null
+    }
+    if (this.musicTop) {
+      this.musicTop.disconnect()
+      this.musicTop = null
+    }
+  }
+
+  // lead 是旋律音：三角波加一点点低通，软起音，听起来像八音盒。
+  //
+  // 不用正弦是因为它太「空」，一个音孤零零地挂着；三角波有泛音，
+  // 几个音连起来才像在唱歌。低通把最刺的那层削掉，长时间听不累。
+  private lead(when: number, freq: number, dur: number, gain: number, bus: GainNode) {
+    const ctx = this.ctx
+    if (!ctx) {
+      return
+    }
+    const osc = ctx.createOscillator()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(freq, when)
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.setValueAtTime(2600, when)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, when)
+    g.gain.exponentialRampToValueAtTime(gain, when + 0.02)
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur)
+    osc.connect(filter)
+    filter.connect(g)
+    g.connect(bus)
+    osc.start(when)
+    osc.stop(when + dur + 0.02)
+  }
+
+  // bass 是低音：正弦为主，叠一个八度上的弱三角波，手机小喇叭上才听得见。
+  private bass(when: number, freq: number, dur: number, bus: GainNode) {
+    const ctx = this.ctx
+    if (!ctx) {
+      return
+    }
+    const osc = ctx.createOscillator()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(freq, when)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, when)
+    g.gain.exponentialRampToValueAtTime(0.34, when + 0.03)
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur)
+    osc.connect(g)
+    g.connect(bus)
+    osc.start(when)
+    osc.stop(when + dur + 0.02)
+
+    const top = ctx.createOscillator()
+    top.type = 'triangle'
+    top.frequency.setValueAtTime(freq * 2, when)
+    const tg = ctx.createGain()
+    tg.gain.setValueAtTime(0.0001, when)
+    tg.gain.exponentialRampToValueAtTime(0.1, when + 0.03)
+    tg.gain.exponentialRampToValueAtTime(0.0001, when + dur * 0.8)
+    top.connect(tg)
+    tg.connect(bus)
+    top.start(when)
+    top.stop(when + dur)
+  }
+
+  // pad 是持续和弦：根音、三度、五度三个三角波，起音要一两秒。
+  //
+  // 起音这么慢是有意的：它只负责把「空气」填上，不能让人听出和弦换了。
+  private pad(when: number, root: number, third: number, dur: number, bus: GainNode) {
+    const ctx = this.ctx
+    if (!ctx) {
+      return
+    }
+    for (const interval of [0, third, 7]) {
+      const osc = ctx.createOscillator()
+      osc.type = 'triangle'
+      // 每个音偏一点点音分，三个波不会完全同相，听起来才不呆板。
+      osc.frequency.setValueAtTime(midiToFreq(root + interval) * 1.001, when)
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0.0001, when)
+      g.gain.exponentialRampToValueAtTime(0.05, when + Math.min(1.6, dur * 0.5))
+      g.gain.exponentialRampToValueAtTime(0.0001, when + dur)
+      osc.connect(g)
+      g.connect(bus)
+      osc.start(when)
+      osc.stop(when + dur + 0.05)
+    }
+  }
+
+  // kick 是底鼓：120Hz 滑到 50Hz 的短音，只给节奏一个落点。
+  private kick(when: number, bus: GainNode) {
+    const ctx = this.ctx
+    if (!ctx) {
+      return
+    }
+    const osc = ctx.createOscillator()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(120, when)
+    osc.frequency.exponentialRampToValueAtTime(48, when + 0.09)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, when)
+    g.gain.exponentialRampToValueAtTime(0.4, when + 0.006)
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.16)
+    osc.connect(g)
+    g.connect(bus)
+    osc.start(when)
+    osc.stop(when + 0.18)
+  }
+
+  // woodblock 是木鱼：极短的高频噪声加一颗 1.1kHz 的方波，一敲就没了。
+  private woodblock(when: number, bus: GainNode) {
+    const ctx = this.ctx
+    if (!ctx || !this.noise) {
+      return
+    }
     const src = ctx.createBufferSource()
     src.buffer = this.noise
     src.loop = true
-    const noiseFilter = ctx.createBiquadFilter()
-    noiseFilter.type = 'lowpass'
-    noiseFilter.frequency.value = 260
-    const noiseGain = ctx.createGain()
-    noiseGain.gain.value = 0.22
-    src.connect(noiseFilter)
-    noiseFilter.connect(noiseGain)
-    noiseGain.connect(bus)
-    src.start(now)
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'bandpass'
+    filter.frequency.setValueAtTime(2100, when)
+    filter.Q.value = 3.2
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, when)
+    g.gain.exponentialRampToValueAtTime(0.28, when + 0.002)
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.045)
+    src.connect(filter)
+    filter.connect(g)
+    g.connect(bus)
+    src.start(when)
+    src.stop(when + 0.06)
+
+    const osc = ctx.createOscillator()
+    osc.type = 'square'
+    osc.frequency.setValueAtTime(1120, when)
+    const og = ctx.createGain()
+    og.gain.setValueAtTime(0.0001, when)
+    og.gain.exponentialRampToValueAtTime(0.12, when + 0.003)
+    og.gain.exponentialRampToValueAtTime(0.0001, when + 0.05)
+    osc.connect(og)
+    og.connect(bus)
+    osc.start(when)
+    osc.stop(when + 0.06)
   }
 
-  // stopAmbience 停掉环境音。振荡器不 stop 会一直占着音频线程。
-  private stopAmbience() {
-    if (!this.ambienceStarted || !this.ctx || !this.master) {
+  // shaker 是一声沙锤：高通噪声，很短很轻，用来填缝。
+  private shaker(when: number, bus: GainNode) {
+    const ctx = this.ctx
+    if (!ctx || !this.noise) {
       return
     }
-    this.ambienceStarted = false
-    // 直接断开 master 上的总线：环境音的节点都挂在它下面，断开即静音，
-    // 再把 context 挂起，省掉手机上的持续唤醒。
-    this.master.disconnect()
-    const ctx = this.ctx
-    this.ctx = null
-    this.master = null
-    this.noise = null
-    void ctx.close()
+    const src = ctx.createBufferSource()
+    src.buffer = this.noise
+    src.loop = true
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'highpass'
+    filter.frequency.setValueAtTime(4200, when)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, when)
+    g.gain.exponentialRampToValueAtTime(0.05, when + 0.004)
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.045)
+    src.connect(filter)
+    filter.connect(g)
+    g.connect(bus)
+    src.start(when)
+    src.stop(when + 0.06)
   }
+
 
   // burst 是一段带包络的滤波噪声，所有「撞击」的瞬态都靠它。
   private burst(
