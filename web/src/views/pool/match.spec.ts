@@ -1082,6 +1082,26 @@ describe('对局聊天', () => {
     expect(mine).toEqual(['二', '三', '四'])
   })
 
+  // 面板盖着球台下半截，想接着瞄准得先看见台面：点面板外面就收起来。
+  it('点聊天面板外面自动收起，点面板里面不动', async () => {
+    const { wrapper } = await openChat()
+    expect(wrapper.find('.pm__chat').exists()).toBe(true)
+
+    const tap = (el: Element) => {
+      el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    }
+
+    // 面板里点一下：留着。
+    tap(wrapper.find('.pm__chat-title').element)
+    await flushPromises()
+    expect(wrapper.find('.pm__chat').exists()).toBe(true)
+
+    // 台面／底栏任意一处（这里用 body 代表「面板外面」）：收起。
+    tap(document.body)
+    await flushPromises()
+    expect(wrapper.find('.pm__chat').exists()).toBe(false)
+  })
+
   it('对面发来的消息在对手头像下面飘一条', async () => {
     const { wrapper, push } = await mountPage()
     push({ type: 'state', ts: 0, data: snapshot() })

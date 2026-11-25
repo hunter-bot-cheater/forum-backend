@@ -996,6 +996,25 @@ function toggleChat() {
   }
 }
 
+// onChatOutside 点面板外面就把聊天收起来。
+//
+// 挂在 pointerdown（捕获阶段），不用 click：手机上一摸球台就开始瞄准拖动，
+// 拖动不产生 click，面板会一直挡着球台下半截。
+// 入口按钮要放过：它自己的 click 会 toggle，pointerdown 先关再开等于没反应。
+function onChatOutside(e: Event) {
+  if (!chatOpen.value) {
+    return
+  }
+  const target = e.target
+  if (!(target instanceof Element)) {
+    return
+  }
+  if (target.closest('.pm__chat') !== null || target.closest('.pm__chat-btn') !== null) {
+    return
+  }
+  chatOpen.value = false
+}
+
 // pushChat 追加一条，超过 60 条就丢掉最早的。
 //
 // 一局打半小时能聊出几百条，全留着既占内存，滚回顶部也没有意义。
@@ -2709,6 +2728,7 @@ function cleanup() {
     socket = null
   }
   window.removeEventListener('keydown', onKey)
+  window.removeEventListener('pointerdown', onChatOutside, true)
 }
 
 // 第一次轮到我时教一遍操作。之后每回合都弹一条就成了噪音——
@@ -2773,6 +2793,9 @@ onMounted(() => {
   }, 200)
 
   window.addEventListener('keydown', onKey)
+  // 点聊天面板外面收起它。捕获阶段：球台的瞄准监听在 canvas 上，
+  // 谁先谁后不影响这里，但捕获能保证它在任何 stopPropagation 之前跑到。
+  window.addEventListener('pointerdown', onChatOutside, true)
   // 浏览器不给没有用户手势的页面出声：把解锁挂在第一次 pointerdown 上。
   // once 就够——context 一旦创建并恢复，之后一直是通的。
   window.addEventListener('pointerdown', onFirstGesture, { once: true })

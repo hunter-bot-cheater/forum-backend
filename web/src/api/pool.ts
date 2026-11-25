@@ -170,6 +170,20 @@ export function declineInvite(inviteId: string) {
   })
 }
 
+// 撤回自己发出去、还没被回应的邀请。
+//
+// 这一步必须落到服务端：只清本地的等待卡，那条邀请在服务端还活着，
+// 对方点接受照样能坐进来，发起方会以为自己已经撤回了。
+export function cancelInvite(inviteId: string) {
+  return request<{ cancelled: boolean }>({
+    url: '/pool/invites/' + encodeURIComponent(inviteId) + '/cancel',
+    method: 'post',
+    // 撤回本来就会失败在「已经过期/已经被接受」上，这两种都不是用户做错了什么，
+    // 不该弹红条。
+    quiet: true,
+  })
+}
+
 // 准备 / 取消准备。返回的是整份房间状态，前端直接替换本地快照，
 // 不做增量合并：两份状态一旦分叉，页面会一直显示错的准备标记。
 export function setReady(matchId: number | string, ready: boolean) {

@@ -415,6 +415,7 @@ func New(deps Deps) (*gin.Engine, error) {
 			auth.POST("/pool/invites", poolRest.CreateInvite)
 			auth.POST("/pool/invites/:id/accept", poolRest.AcceptInvite)
 			auth.POST("/pool/invites/:id/decline", poolRest.DeclineInvite)
+			auth.POST("/pool/invites/:id/cancel", poolRest.CancelInvite)
 			auth.POST("/pool/rooms/my", poolRest.MyRoom)
 			auth.POST("/pool/rooms/join", poolRest.JoinRoom)
 			auth.POST("/pool/rooms/leave", poolRest.LeaveRoom)

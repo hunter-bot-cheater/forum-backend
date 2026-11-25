@@ -35,7 +35,7 @@
       <span class="pl__waiting-label">已邀请 {{ outgoingName }}，等对方接受</span>
       <div class="pl__waiting-side">
         <span class="pl__waiting-tip">{{ waitLeft }} 秒后失效</span>
-        <button class="pl__cancel" type="button" @click="pool.cancelOutgoing()">先不等了</button>
+        <button class="pl__cancel" type="button" @click="pool.cancelOutgoing()">取消邀请</button>
       </div>
     </section>
 
@@ -1049,7 +1049,9 @@ function tick() {
   waitLeft.value = left
   if (left === 0) {
     stopWaitTimer()
-    pool.cancelOutgoing()
+    // 传 false：这条是「本地表走到零」，服务端此刻已经把它标成过期，
+    // 再发一条撤回只会拿到 404。
+    void pool.cancelOutgoing(false)
   }
 }
 

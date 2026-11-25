@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import {
   acceptInvite,
+  cancelInvite,
   createInvite,
   declineInvite,
   getMyRoom,
@@ -150,13 +151,26 @@ export const usePoolStore = defineStore('pool', () => {
     outgoingToName.value = ''
   }
 
-  // cancelOutgoing 收起「等待对方接受」的卡片。
+  // cancelOutgoing 撤回「等待对方接受」的卡片。
   //
-  // 只清本地：服务端那条邀请留在内存里，对方仍可能接受，
-  // 届时 acceptedRoom 会把我们带回房间——这正是想要的行为，
-  // 因为对方已经进房了，房间是真实存在的。
-  function cancelOutgoing() {
+  // 两步的顺序是有意的：先清本地让界面立刻有反应，再尽力通知服务端。
+  // 反过来的话，请求慢的时候卡片一动不动，用户会以为没点上。
+  // notifyServer 传 false 用于「邀请自己到期了」那一支：服务端此时
+  // 已经把它标成 expired，再发一条撤回只会拿到 404。
+  //
+  // 失败不往外抛：最坏情况是服务端那条多活几十秒，对方点接受才失效，
+  // 而这时本地早就没有等待卡了。
+  async function cancelOutgoing(notifyServer = true) {
+    const current = outgoing.value
     clearOutgoing()
+    if (!notifyServer || !current) {
+      return
+    }
+    try {
+      await cancelInvite(current.invite_id)
+    } catch {
+      // 过期、已被接受、网络抖动都在这里咽掉。
+    }
   }
 
   // accept 接受邀请，成功后清掉这条并返回房间信息供调用方跳转。
@@ -288,6 +302,13 @@ export const usePoolStore = defineStore('pool', () => {
     onFrame('pool_invite_declined', () => {
       clearOutgoing()
       notice.value = '对方拒绝了这次邀请'
+    })
+
+    // 对方撤回了邀请：把我这边还开着的那张卡直接收掉。
+    // 不弹提示也不留文字：撤回是对方的动作，我的页面上少一张卡就够了，
+    // 特意说一句「对方不想打了」既没用又难听。
+    onFrame('pool_invite_cancelled', (data: { invite_id: string }) => {
+      removePending(data.invite_id)
     })
 
     // 对方点了再约一局：结算界面据此把按钮换成「开局」。

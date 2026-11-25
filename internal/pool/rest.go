@@ -340,6 +340,44 @@ func (h *Handler) DeclineInvite(c *gin.Context) {
 	response.OK(c, map[string]bool{"declined": true})
 }
 
+// CancelInvite godoc
+// @Summary      撤回自己发出的邀请
+// @Tags         pool
+// @Produce      json
+// @Param        id   path  string  true  "邀请 ID"
+// @Success      200  {object}  httputil.SwaggerEnvelope{data=map[string]bool}
+// @Failure      401  {string}  string  "未登录"
+// @Failure      404  {string}  string  "邀请不存在或已失效"
+// @Security     Bearer
+// @Router       /pool/invites/{id}/cancel [post]
+// CancelInvite 处理 POST /api/pool/invites/:id/cancel。
+//
+// 只有发起人能撤回。撤回之前这一步只在本地收起等待卡，服务端那条邀请还活着，
+// 对方点接受照样能坐进来——发起方以为已经撤了，实际没有。
+func (h *Handler) CancelInvite(c *gin.Context) {
+	userID, ok := httputil.CurrentUserID(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+
+	invite, ok := h.invites.Get(c.Param("id"))
+	if !ok || invite.FromID != userID || invite.Status != InvitePending {
+		// 已经过期、已经被接受、或者根本不是自己发的那条，都走这里。
+		response.Error(c, http.StatusNotFound, "邀请已失效")
+		return
+	}
+	h.invites.SetStatus(invite.ID, InviteExpired)
+
+	// 对方可能正开着邀请弹层。不推这一条的话，那张卡会一直挂到 60 秒倒计时走完，
+	// 期间点接受只会拿到「邀请已失效」。
+	h.hub.Push(invite.ToID, realtime.PushMessage{
+		Type: "pool_invite_cancelled",
+		Data: map[string]string{"invite_id": invite.ID},
+	})
+	response.OK(c, map[string]bool{"cancelled": true})
+}
+
 // Room godoc
 // @Summary      房间快照
 // @Description  房间页每 1.5 秒轮询一次；status 变成 playing 就跳对局页。

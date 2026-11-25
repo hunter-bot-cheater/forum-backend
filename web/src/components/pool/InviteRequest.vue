@@ -34,9 +34,11 @@
       </dl>
 
       <div class="pi__actions">
-        <button class="pi__btn pi__btn--ghost" type="button" :disabled="busy" @click="onDecline">拒绝</button>
-        <button class="pi__btn pi__btn--primary" type="button" :disabled="busy" @click="onAccept">
-          {{ busy ? '处理中…' : '接受，进房间' }}
+        <button class="pi__btn pi__btn--ghost" type="button" :disabled="acting !== ''" @click="onDecline">
+          {{ acting === 'decline' ? '已拒绝' : '拒绝' }}
+        </button>
+        <button class="pi__btn pi__btn--primary" type="button" :disabled="acting !== ''" @click="onAccept">
+          {{ acting === 'accept' ? '处理中…' : '接受，进房间' }}
         </button>
       </div>
 
@@ -64,7 +66,12 @@ const pool = usePoolStore()
 // 接受一条之后会立刻轮到下一条，本地副本要额外做同步，很容易漏。
 const current = computed(() => pool.incoming)
 
-const busy = ref(false)
+// acting 标记正在处理哪一边。用它而不是一个布尔量：
+// 拒绝时按钮要立刻显示「已拒绝」，用户才知道这一下点中了，
+// 否则请求往返的几百毫秒里卡片一动不动，看起来就是「点不动」。
+// 同时它把两个按钮都锁住，连点两次的第二次会拿到 404（邀请已被标成 declined），
+// 拦截器再弹一条红条，反而像出了错。
+const acting = ref<'' | 'accept' | 'decline'>('')
 const remain = ref(0)
 
 let timer: ReturnType<typeof setInterval> | null = null
@@ -173,10 +180,10 @@ watch(
 // accept 接受邀请：成功后回大厅，也就是那间「已经有对手」的房间。
 // 失败交给 request 拦截器弹提示，这里只负责把按钮解锁。
 async function accept() {
-  if (!current.value || busy.value) {
+  if (!current.value || acting.value !== '') {
     return
   }
-  busy.value = true
+  acting.value = 'accept'
   const inviteId = current.value.invite_id
   try {
     await pool.accept(inviteId)
@@ -188,7 +195,7 @@ async function accept() {
     // 用户就只剩下「刷新页面」这一条路。留在原地可以直接再点一次，
     // 真的过期了由倒计时自己收起来。
   } finally {
-    busy.value = false
+    acting.value = ''
   }
 }
 
@@ -197,14 +204,19 @@ async function onAccept() {
 }
 
 // decline 拒绝：通知服务端解散那个房间。
-// 不等待结果——拒绝这件事在本地已经生效，接口失败最多是房间多挂 90 秒。
+//
+// 先把按钮切成「已拒绝」再发请求：卡片会在请求结束后被 store 摘掉，
+// 但网络慢的时候这一步可能要等一两秒，中间没有任何反馈最容易被当成没点上。
 function onDecline() {
-  if (!current.value || busy.value) {
+  if (!current.value || acting.value !== '') {
     return
   }
   const inviteId = current.value.invite_id
+  acting.value = 'decline'
   stopCountdown()
-  void pool.decline(inviteId)
+  void pool.decline(inviteId).finally(() => {
+    acting.value = ''
+  })
 }
 
 // onLater 先放一放：本地收起，不通知服务端。

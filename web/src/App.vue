@@ -9,11 +9,20 @@
   <router-view v-slot="{ Component }">
     <component :is="Component" :key="routeKey" />
   </router-view>
+
+  <!-- 邀请弹层挂在根上，不挂在 Layout 里。
+       对局页与回放页走的是裸路由（不套 Layout，否则球台会被侧栏挤窄），
+       挂在 Layout 里的结果是：正在打球时收到邀请，弹层根本不存在，
+       用户既看不到也拒绝不了，邀请就这么挂到 60 秒过期。
+       这两个页面自己的 onMounted 已经补过 pool.initWS()，推送进得来，
+       缺的只是这一层渲染。 -->
+  <InviteRequest />
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import InviteRequest from '@/components/pool/InviteRequest.vue'
 
 const route = useRoute()
 

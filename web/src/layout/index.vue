@@ -7,11 +7,9 @@
       <router-view />
     </main>
 
-    <!-- 台球邀请弹层。挂在布局里而不是大厅页：邀请到达时用户可能正在读文章，
-         弹层必须到处都在。它是固定定位的，放在最后不影响文档流。
-         对局页不套这个布局，所以打球时不会被邀请打断——那条邀请会留在
-         store 里，回到大厅才弹出来。 -->
-    <InviteRequest />
+    <!-- 台球邀请弹层挂在 App.vue 的根上，不在这里。
+         对局页与回放页是裸路由，不套这个布局，挂在这里的话那两页
+         收得到推送却没有地方渲染，邀请会静默挂到过期。 -->
   </div>
 </template>
 
@@ -19,7 +17,6 @@
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import AppHeader from './components/AppHeader.vue'
-import InviteRequest from '@/components/pool/InviteRequest.vue'
 import { getToken } from '@/utils/auth'
 import { connectWS } from '@/utils/ws'
 import { useUserStore } from '@/store/modules/user'

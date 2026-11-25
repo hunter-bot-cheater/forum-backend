@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => {
     createInvite: vi.fn(),
     acceptInvite: vi.fn(),
     declineInvite: vi.fn(),
+    cancelInvite: vi.fn(),
     requestRematch: vi.fn(),
     onLogout: vi.fn(),
     // frameRegistrations 记录 onFrame 被调用了几次。
@@ -31,6 +32,7 @@ vi.mock('@/api/pool', () => ({
   createInvite: (id: number) => mocks.createInvite(id),
   acceptInvite: (id: string) => mocks.acceptInvite(id),
   declineInvite: (id: string) => mocks.declineInvite(id),
+  cancelInvite: (id: string) => mocks.cancelInvite(id),
   requestRematch: (id: number) => mocks.requestRematch(id),
 }))
 
@@ -82,6 +84,7 @@ beforeEach(() => {
   mocks.createInvite.mockReset()
   mocks.acceptInvite.mockReset()
   mocks.declineInvite.mockReset()
+  mocks.cancelInvite.mockReset()
   mocks.requestRematch.mockReset()
   mocks.onLogout.mockReset()
   mocks.frameRegistrations = 0
@@ -157,17 +160,18 @@ describe('pool store 的再约一局', () => {
 })
 
 describe('pool store 的邀请推送', () => {
-  it('六个推送帧各注册一次，重复调用不会注册两遍', () => {
+  it('七个推送帧各注册一次，重复调用不会注册两遍', () => {
     const store = usePoolStore()
     store.initWS()
     store.initWS()
 
     // 注册次数与「注册了哪几个」都要验：
-    // 只数次数的话，把 pool_invite_declined 换成 pool_invite_xxx 也照样是 4。
-    expect(mocks.frameRegistrations).toBe(6)
+    // 只数次数的话，把 pool_invite_declined 换成 pool_invite_xxx 也照样对得上。
+    expect(mocks.frameRegistrations).toBe(7)
     expect([...mocks.frames.keys()].sort()).toEqual([
       'pool_invite',
       'pool_invite_accepted',
+      'pool_invite_cancelled',
       'pool_invite_declined',
       'pool_rematch',
       'pool_rematch_started',
@@ -315,7 +319,7 @@ describe('pool store 的邀请处理', () => {
     expect(store.outgoing?.expires_at).toBeGreaterThan(Date.now())
   })
 
-  it('点了不等之后，等待卡与「发给谁」一起清掉', async () => {
+  it('点了不等之后，等待卡与「发给谁」一起清掉，并通知服务端撤回', async () => {
     const store = usePoolStore()
     mocks.createInvite.mockResolvedValue({
       invite_id: 'x',
@@ -324,13 +328,32 @@ describe('pool store 的邀请处理', () => {
       expires_in: 60,
     })
     await store.invite(9)
+    mocks.cancelInvite.mockResolvedValue({ cancelled: true })
 
-    store.cancelOutgoing()
+    await store.cancelOutgoing()
 
     expect(store.outgoing).toBeNull()
     // 不清的话大厅那一行会一直是「已发送」并禁用，用户再也约不到这个人。
     expect(store.outgoingTo).toBe(0)
     expect(store.outgoingToName).toBe('')
+    // 只清本地是不够的：服务端那条邀请还活着，对方照样能接受进房。
+    expect(mocks.cancelInvite).toHaveBeenCalledWith('x')
+  })
+
+  it('邀请自己到期时只清本地，不打一个注定 404 的撤回', async () => {
+    const store = usePoolStore()
+    mocks.createInvite.mockResolvedValue({
+      invite_id: 'y',
+      match_id: 200,
+      room_code: '111222',
+      expires_in: 60,
+    })
+    await store.invite(9)
+
+    await store.cancelOutgoing(false)
+
+    expect(store.outgoing).toBeNull()
+    expect(mocks.cancelInvite).not.toHaveBeenCalled()
   })
 })
 
@@ -356,6 +379,19 @@ describe('pool store 的实时结果', () => {
     expect(store.outgoing).toBeNull()
     expect(store.takeNotice()).toBe('对方拒绝了这次邀请')
     // 取走即清空，同一句话不该弹第二次。
+    expect(store.takeNotice()).toBe('')
+  })
+
+  // 撤回是发起方的动作，被邀请方这边只需要把那张卡收掉。
+  it('对方撤回后把我这边那条邀请直接收掉，不留提示', () => {
+    const store = usePoolStore()
+    store.initWS()
+    store.onInvitePush(invite('c1'))
+    expect(store.incoming?.invite_id).toBe('c1')
+
+    fire('pool_invite_cancelled', { invite_id: 'c1' })
+
+    expect(store.incoming).toBeNull()
     expect(store.takeNotice()).toBe('')
   })
 })

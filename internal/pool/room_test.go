@@ -549,6 +549,52 @@ func TestAcceptInviteJoinsInviterRoom(t *testing.T) {
 	}
 }
 
+// 撤回邀请之后对方再点接受必须失败，并且他那边还开着的弹层要收到撤回通知。
+//
+// 撤回以前只在本地收起等待卡，服务端那条邀请照样 pending，
+// 对方点一下就能坐进来，发起方会以为自己已经撤掉了。
+func TestCancelInviteRevokesBeforeAccept(t *testing.T) {
+	db := testutil.NewDB(t)
+	hub := &fakeHub{}
+	engine := newEngine(t, db, newRoomManager(t), map[uint]string{7: "甲", 8: "乙"}, hub)
+	hub.setOnline(8)
+
+	openRoomFor(t, engine, 7)
+	status, body := postJSON(t, engine, "/api/pool/invites", 7, inviteCreateReq{ToUserID: 8})
+	if status != http.StatusOK {
+		t.Fatalf("发邀请失败 %d：%s", status, body)
+	}
+	var invite inviteResp
+	decodeData(t, body, &invite)
+
+	// 被邀请的人不能替发起人撤回。
+	status, _ = postJSON(t, engine, "/api/pool/invites/"+invite.InviteID+"/cancel", 8, nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("被邀请者撤回应当 404，实际 %d", status)
+	}
+
+	status, body = postJSON(t, engine, "/api/pool/invites/"+invite.InviteID+"/cancel", 7, nil)
+	if status != http.StatusOK {
+		t.Fatalf("撤回失败 %d：%s", status, body)
+	}
+
+	status, _ = postJSON(t, engine, "/api/pool/invites/"+invite.InviteID+"/accept", 8, nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("撤回后接受应当 404，实际 %d", status)
+	}
+
+	// 对方页面上的弹层要跟着消失，不能等到 60 秒倒计时走完。
+	var cancelledPush bool
+	for _, msg := range hub.sentTo(8) {
+		if msg.Type == "pool_invite_cancelled" {
+			cancelledPush = true
+		}
+	}
+	if !cancelledPush {
+		t.Error("被邀请方没收到 pool_invite_cancelled")
+	}
+}
+
 // 座位被别人用房号占了之后再接受邀请：说「已经有人了」，不把人塞进满员的房间。
 func TestAcceptInviteRejectedWhenSeatTaken(t *testing.T) {
 	db := testutil.NewDB(t)
