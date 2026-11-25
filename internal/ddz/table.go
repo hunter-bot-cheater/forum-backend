@@ -23,7 +23,14 @@ var (
 	ErrNotSettled     = errors.New("ddz: 这一局还没打完")
 	ErrChatTooFast    = errors.New("ddz: 说话太快了，歇一下")
 	ErrTableClosed    = errors.New("ddz: 牌桌已关闭")
+	ErrSpectatorFull  = errors.New("ddz: 观战人数已满")
 )
+
+// MaxWatchers 是一桌最多挂几个观战连接。
+//
+// 观战者只收广播、不参与轮转，成本就是每条状态多序列化一份。
+// 8 个够朋友围观，也不至于让一张桌子把下行带宽吃满。
+const MaxWatchers = 8
 
 // MaxSeats 是一桌最多坐几个人。
 //
@@ -132,7 +139,11 @@ type Table struct {
 	turnEnds  time.Time // 当前这一手什么时候超时，机器人回合为零值
 	timer     *time.Timer
 	turnGen   int
-	closed    bool
+	// watchers 是观战连接。观战不占座、不参与轮转，只收状态与聊天。
+	watchers []Conn
+	// lastActive 是最后一次状态变化的时间，给回收空桌用。
+	lastActive time.Time
+	closed     bool
 }
 
 // NewTable 创建一张牌桌。capacity 是房间能坐几个真人（2~4）。
@@ -156,15 +167,16 @@ func NewTable(id uint, capacity int, opts Options) (*Table, error) {
 		opts.Seed = time.Now().UnixNano()
 	}
 	return &Table{
-		id:        id,
-		capacity:  capacity,
-		opts:      opts,
-		rng:       rand.New(rand.NewSource(opts.Seed)),
-		phase:     PhaseWaiting,
-		players:   make([]*player, MaxSeats),
-		landlord:  -1,
-		firstSeat: -1,
-		timer:     nil,
+		id:         id,
+		capacity:   capacity,
+		opts:       opts,
+		rng:        rand.New(rand.NewSource(opts.Seed)),
+		phase:      PhaseWaiting,
+		players:    make([]*player, MaxSeats),
+		landlord:   -1,
+		firstSeat:  -1,
+		timer:      nil,
+		lastActive: time.Now(),
 	}, nil
 }
 
@@ -185,6 +197,9 @@ func (t *Table) Join(userID uint, nickname string, conn Conn) (Seat, error) {
 	if t.closed {
 		return Spectator, ErrTableClosed
 	}
+	// 先坐下再看牌：同一条连接从观战转成玩家时，不能再留在观战名单里，
+	// 否则它会同时收到「本人手牌」与「观战视角」两份状态。
+	t.unwatchLocked(conn)
 
 	for seat := 0; seat < t.capacity; seat++ {
 		p := t.players[seat]
@@ -212,6 +227,51 @@ func (t *Table) Join(userID uint, nickname string, conn Conn) (Seat, error) {
 		}
 	}
 	return Spectator, ErrTableFull
+}
+
+// Watch 让一条连接以观战身份接入，返回接手时的一份快照。
+//
+// 名额按连接算而不是按账号：同一个人开两个标签页就是两份下行，
+// 按账号算的话，一个页面反复重连能把名额吃光。
+func (t *Table) Watch(conn Conn) (View, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.closed {
+		return View{}, ErrTableClosed
+	}
+	if len(t.watchers) >= MaxWatchers {
+		return View{}, ErrSpectatorFull
+	}
+
+	t.watchers = append(t.watchers, conn)
+	view := t.viewLocked(Spectator)
+	conn.Send(gamekit.Envelope{
+		Type: TypeState,
+		TS:   time.Now().UnixMilli(),
+		Data: view,
+	})
+	return view, nil
+}
+
+// Unwatch 摘掉一条观战连接。重复摘、摘不存在的连接都无副作用。
+func (t *Table) Unwatch(conn Conn) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.unwatchLocked(conn)
+}
+
+// unwatchLocked 是 Unwatch 的持锁版本。调用方必须持有 t.mu。
+func (t *Table) unwatchLocked(conn Conn) {
+	if conn == nil {
+		return
+	}
+	for i, c := range t.watchers {
+		if c == conn {
+			t.watchers = append(t.watchers[:i], t.watchers[i+1:]...)
+			return
+		}
+	}
 }
 
 // Leave 让 seat 离开。
@@ -339,6 +399,57 @@ func (t *Table) Snapshot(seat Seat) View {
 	return t.viewLocked(seat)
 }
 
+// Hint 返回 seat 现在能出的最小一手，给前端的「提示」按钮用。
+//
+// 跟牌时压不住返回 nil（前端据此显示「要不起」），领出时至少给一张。
+// 提示不看「该不该让队友」，那是出牌策略；这里只回答规则上能出什么。
+func (t *Table) Hint(seat Seat) ([]engine.Card, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.closed {
+		return nil, ErrTableClosed
+	}
+	if !t.seatedLocked(seat) {
+		return nil, ErrNotSeated
+	}
+	if t.phase != PhasePlaying {
+		return nil, ErrNotPlaying
+	}
+	return engine.Hint(t.trick.Hand(int(seat)), t.trick.Snapshot().Last), nil
+}
+
+// Disconnect 处理一条连接断开。
+//
+// 等待阶段直接腾出座位：还没有牌局在打，重新点链接进来就能再坐下，
+// 留一个空壳座位只会让别人等一个不会回来的人。
+//
+// 开局之后只把连接摘掉，座位与手牌都留着：网络抖一下就判负、把位置让给机器人，
+// 是玩家最不能接受的。断了的人轮到时照样按读秒走（叫分算不叫、出牌算过），
+// 这一局不会因为他不在了而卡住，他重连回来还能接着打。
+func (t *Table) Disconnect(seat Seat, conn Conn) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.closed || !t.seatedLocked(seat) {
+		return
+	}
+	p := t.players[seat]
+	// 重连之后旧连接才断：别把新连接顶掉。
+	if p.conn != conn {
+		return
+	}
+
+	if t.phase == PhaseWaiting {
+		t.players[seat] = nil
+	} else {
+		p.conn = nil
+		// 他可能正好轮到：读秒从「等人的 30 秒」换成机器人应答的短等待。
+		t.scheduleLocked()
+	}
+	t.broadcastLocked()
+}
+
 // Restart 把打完的一局翻回准备阶段，等大家重新点准备。
 //
 // 机器人座位在这里清掉：下一局的人可能比这一局多，位置要重新算。
@@ -392,13 +503,15 @@ func (t *Table) Close() {
 	t.closed = true
 	t.stopTimerLocked()
 
-	conns := make([]Conn, 0, len(t.players))
+	conns := make([]Conn, 0, len(t.players)+len(t.watchers))
 	for _, p := range t.players {
 		if p != nil && p.conn != nil {
 			conns = append(conns, p.conn)
 			p.conn = nil
 		}
 	}
+	conns = append(conns, t.watchers...)
+	t.watchers = nil
 	t.mu.Unlock()
 
 	// 关连接放在锁外：Close 会让读协程退出，那边可能回头调本桌的方法。
@@ -641,11 +754,13 @@ func (t *Table) scheduleLocked() {
 	switch t.phase {
 	case PhaseBidding:
 		seat = t.bidding.Snapshot().Current
-		human = !t.players[seat].bot
+		// 断线的真人按机器人节奏走短等待：没人看着屏幕，让他干等 20 秒
+		// 只会把另外两个人一起拖住。
+		human = !t.players[seat].bot && t.players[seat].conn != nil
 		wait = t.opts.BidTimeout
 	case PhasePlaying:
 		seat = t.trick.Snapshot().Current
-		human = !t.players[seat].bot
+		human = !t.players[seat].bot && t.players[seat].conn != nil
 		wait = t.opts.PlayTimeout
 	default:
 		return
@@ -717,12 +832,15 @@ func (t *Table) handOf(seat int) []engine.Card {
 	return t.hands[seat]
 }
 
-// eachConnLocked 给每个在线的真人连接投递一条消息。
+// eachConnLocked 给每个在线的真人连接与观战连接投递一条消息。
 func (t *Table) eachConnLocked(send func(conn Conn)) {
 	for _, p := range t.players {
 		if p != nil && p.conn != nil {
 			send(p.conn)
 		}
+	}
+	for _, conn := range t.watchers {
+		send(conn)
 	}
 }
 
@@ -730,8 +848,11 @@ func (t *Table) eachConnLocked(send func(conn Conn)) {
 //
 // 调用点覆盖每一次状态变化：坐下、离开、准备、叫分、出牌、过牌、结算、重开。
 // 广播里不带「刚发生了什么」的事件，前端靠对比前后两份快照决定播什么动画。
+// 观战者拿的是 Spectator 视角：没有手牌，其余与玩家一样。
 func (t *Table) broadcastLocked() {
-	now := time.Now().UnixMilli()
+	now := time.Now()
+	t.lastActive = now
+
 	for seat := 0; seat < len(t.players); seat++ {
 		p := t.players[seat]
 		if p == nil || p.conn == nil {
@@ -739,8 +860,30 @@ func (t *Table) broadcastLocked() {
 		}
 		p.conn.Send(gamekit.Envelope{
 			Type: TypeState,
-			TS:   now,
+			TS:   now.UnixMilli(),
 			Data: t.viewLocked(Seat(seat)),
 		})
 	}
+	if len(t.watchers) == 0 {
+		return
+	}
+	// 观战视角全场统一，只组装一次。
+	view := t.viewLocked(Spectator)
+	for _, conn := range t.watchers {
+		conn.Send(gamekit.Envelope{Type: TypeState, TS: now.UnixMilli(), Data: view})
+	}
+}
+
+// idleSince 返回这张桌子最后一次活动的时间，以及现在是不是「没有真人在线」。
+// 两者合起来才能判回收：一桌人都还在，空闲再久也不能动它。
+func (t *Table) idleSince() (time.Time, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	for _, p := range t.players {
+		if p != nil && !p.bot && p.conn != nil {
+			return time.Time{}, false
+		}
+	}
+	return t.lastActive, true
 }

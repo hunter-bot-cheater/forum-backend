@@ -26,6 +26,7 @@ import (
 
 	"forum-backend/internal/article"
 	"forum-backend/internal/config"
+	"forum-backend/internal/ddz"
 	"forum-backend/internal/llm"
 	"forum-backend/internal/message"
 	"forum-backend/internal/notification"
@@ -123,6 +124,10 @@ func main() {
 		exitOnError("对局服务初始化失败", err)
 	}
 
+	// 斗地主牌桌只在内存里：没有物理引擎、也没有要落库的战绩，
+	// 建一个登记表就够。空桌由 Create 顺手回收，不需要额外的清扫协程。
+	ddzManager := ddz.NewManager()
+
 	// 所有外部依赖通过 Deps 显式注入，router 内部不再读全局配置。
 	r, err := router.New(router.Deps{
 		DB:             db,
@@ -138,6 +143,7 @@ func main() {
 		LLM:            cfg.LLM,
 		Upload:         cfg.Upload,
 		Pool:           poolManager,
+		Ddz:            ddzManager,
 	})
 	if err != nil {
 		exitOnError("注册路由失败", err)
@@ -221,6 +227,8 @@ func main() {
 		hub.CloseAll()
 		// 对局连接同样是 hijack 过的，Shutdown 管不到，必须显式断开并停掉 actor。
 		poolManager.CloseAll()
+		// 斗地主的连接也一样：不显式断，进程退不掉。
+		ddzManager.CloseAll()
 
 		// 给在途 HTTP 请求 5 秒收尾时间；超时就强制返回，不再等。
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

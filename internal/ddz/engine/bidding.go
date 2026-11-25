@@ -71,17 +71,17 @@ func NewBidding(seats, first int) (*Bidding, error) {
 // 这样一次非法调用不会把 current 推走，客户端可以原样重试。
 func (b *Bidding) Bid(seat, score int) error {
 	if b.over {
-		return fmt.Errorf("engine: 叫地主已结束，%d 号位的叫分无效", seat)
+		return fmt.Errorf("%w：%d 号位的叫分无效", ErrBiddingOver, seat)
 	}
 	if seat != b.current {
-		return fmt.Errorf("engine: 现在轮到 %d 号位叫，%d 号位不能叫", b.current, seat)
+		return fmt.Errorf("%w：现在轮到 %d 号位叫，%d 号位不能叫", ErrNotYourTurn, b.current, seat)
 	}
 	if score < 0 || score > MaxBid {
-		return fmt.Errorf("engine: 叫分只能是 0~%d，收到 %d", MaxBid, score)
+		return fmt.Errorf("%w：只能叫 0~%d 分，收到 %d", ErrBadBid, MaxBid, score)
 	}
 	// 叫分必须严格往上加：等分会让「谁最高」变得有歧义。
 	if score != 0 && score <= b.highest {
-		return fmt.Errorf("engine: 叫分必须高于当前最高分 %d，收到 %d", b.highest, score)
+		return fmt.Errorf("%w：必须高于当前最高分 %d，收到 %d", ErrBidTooLow, b.highest, score)
 	}
 
 	b.bids[seat] = score

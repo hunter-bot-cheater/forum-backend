@@ -1,0 +1,217 @@
+package ddz
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+
+	"forum-backend/internal/httputil"
+	"forum-backend/pkg/response"
+)
+
+// Handler 是斗地主的 HTTP 入口：建桌、按房号进桌、看桌面概况。
+//
+// 开局之后的一切（准备、叫分、出牌、聊天）都在 /api/ws/ddz 上，
+// 这里只管「把人送到桌边」这一件事。
+type Handler struct {
+	manager *Manager
+	users   UserBriefs
+}
+
+// NewHandler 由装配层调用。
+func NewHandler(manager *Manager, users UserBriefs) *Handler {
+	return &Handler{manager: manager, users: users}
+}
+
+// tableResp 是建桌与进桌的返回。前端拿 table_id 去连 WS，房号只是给人看的。
+type tableResp struct {
+	TableID  uint   `json:"table_id"`
+	Code     string `json:"code"`
+	Capacity int    `json:"capacity"`
+}
+
+// CreateTable 建一张新牌桌。
+//
+// 请求体是 {"seats": 2|3|4}，缺省按 3 人。2 人房开局会自动补一个机器人，
+// 所以这里不需要区分「要不要 AI」——座位不满就补，是所有人数下的统一规则。
+func (h *Handler) CreateTable(c *gin.Context) {
+	userID, ok := httputil.CurrentUserID(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+
+	var payload struct {
+		Seats int `json:"seats"`
+	}
+	// 空请求体按零值处理：玩家只点「开一桌」时前端不必凑一个 JSON。
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&payload); err != nil {
+			response.Error(c, http.StatusBadRequest, "参数格式不对")
+			return
+		}
+	}
+	if payload.Seats == 0 {
+		payload.Seats = MinTableSeats
+	}
+	if payload.Seats < 2 || payload.Seats > MaxSeats {
+		response.Error(c, http.StatusBadRequest, "一桌只能坐 2 到 4 个人")
+		return
+	}
+
+	table, code, err := h.manager.Create(payload.Seats, Options{})
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "开桌失败，稍后再试")
+		return
+	}
+	// 建桌的人先占个座位：不占的话，他把链接发出去之后自己反而要再挤一次，
+	// 而分享链接是「先到先得」——别人先点进来就把位子拿走了。
+	// 此刻还没有 WS 连接，座位先记下人，等连接上来按 userId 认回同一位。
+	if _, err := table.Join(userID, h.nickname(c.Request.Context(), userID), nil); err != nil {
+		h.manager.Remove(table.ID())
+		response.Error(c, http.StatusBadRequest, "开桌失败，稍后再试")
+		return
+	}
+
+	response.OK(c, tableResp{TableID: table.ID(), Code: code, Capacity: table.Capacity()})
+}
+
+// JoinTable 按房号找到牌桌。前端拿到 table_id 后再连 WS，坐下还是观战由 WS 决定。
+func (h *Handler) JoinTable(c *gin.Context) {
+	if _, ok := httputil.CurrentUserID(c); !ok {
+		response.Error(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+
+	var payload struct {
+		Code string `json:"code"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil || payload.Code == "" {
+		response.Error(c, http.StatusBadRequest, "请输入房号")
+		return
+	}
+
+	table, ok := h.manager.ByCode(payload.Code)
+	if !ok {
+		// 房号不对与桌子已回收给同一句话：对玩家来说都是「这个房号现在没用」。
+		response.Error(c, http.StatusNotFound, "房号不存在，或者这桌已经散了")
+		return
+	}
+
+	response.OK(c, tableResp{TableID: table.ID(), Code: payload.Code, Capacity: table.Capacity()})
+}
+
+// Table 返回一张桌子的概况：现在几个人、在什么阶段。
+//
+// 给「点进链接先看一眼」用，所以只有公开信息，不带任何手牌。
+func (h *Handler) Table(c *gin.Context) {
+	if _, ok := httputil.CurrentUserID(c); !ok {
+		response.Error(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+
+	table, ok := h.tableByParam(c)
+	if !ok {
+		return
+	}
+	response.OK(c, tableInfoOf(table))
+}
+
+// LeaveTable 主动离开牌桌。
+//
+// 关掉页面也会走断线处理，但「点退出」要立刻生效：等待阶段腾座位，
+// 开局之后转机器人，与断线是同一套规则。
+func (h *Handler) LeaveTable(c *gin.Context) {
+	userID, ok := httputil.CurrentUserID(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+
+	table, ok := h.tableByParam(c)
+	if !ok {
+		return
+	}
+
+	seat := seatOf(table, userID)
+	if seat == Spectator {
+		// 本来就不在座位上（观战、或者被回收后重进），退出算成功。
+		response.OK(c, nil)
+		return
+	}
+	if err := table.Leave(seat); err != nil {
+		response.Error(c, http.StatusConflict, messageOf(err))
+		return
+	}
+	response.OK(c, nil)
+}
+
+// tableByParam 解 :id 并取牌桌。失败时已经把响应写回去，调用方直接返回。
+func (h *Handler) tableByParam(c *gin.Context) (*Table, bool) {
+	tableID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || tableID == 0 {
+		response.Error(c, http.StatusBadRequest, "牌桌编号不对")
+		return nil, false
+	}
+	table, ok := h.manager.Get(uint(tableID))
+	if !ok {
+		response.Error(c, http.StatusNotFound, "这桌已经散了")
+		return nil, false
+	}
+	return table, true
+}
+
+// tableInfo 是一张桌子的公开概况。
+type tableInfo struct {
+	TableID  uint         `json:"table_id"`
+	Phase    Phase        `json:"phase"`
+	Capacity int          `json:"capacity"`
+	Seats    int          `json:"seats"`
+	Round    int          `json:"round"`
+	Players  []PlayerView `json:"players"`
+}
+
+// tableInfoOf 从观战视角取一份概况。观战视角里没有手牌，正好是这个接口要的。
+func tableInfoOf(table *Table) tableInfo {
+	view := table.Snapshot(Spectator)
+	return tableInfo{
+		TableID:  view.TableID,
+		Phase:    view.Phase,
+		Capacity: view.Capacity,
+		Seats:    view.Seats,
+		Round:    view.Round,
+		Players:  view.Players,
+	}
+}
+
+// seatOf 找这个人坐在这张桌的哪个位子上。没坐就返回 Spectator。
+//
+// 牌桌没有暴露「按 userId 查座位」的公开方法，这里读观战视角里的座位表：
+// 一桌最多四个位置，一次快照足够，也不必为一次查询往 Table 上加接口。
+func seatOf(table *Table, userID uint) Seat {
+	view := table.Snapshot(Spectator)
+	for _, p := range view.Players {
+		if p.UserID == userID && !p.Bot {
+			return p.Seat
+		}
+	}
+	return Spectator
+}
+
+// nickname 查一次昵称，查不到用「玩家+编号」兜住。与 WS 侧同一套规则。
+func (h *Handler) nickname(ctx context.Context, userID uint) string {
+	if h.users == nil {
+		return fallbackName(userID)
+	}
+	briefs, err := h.users.Briefs(ctx, []uint{userID})
+	if err != nil {
+		return fallbackName(userID)
+	}
+	brief, ok := briefs[userID]
+	if !ok || brief.Nickname == "" {
+		return fallbackName(userID)
+	}
+	return brief.Nickname
+}

@@ -19,6 +19,7 @@ import (
 	"forum-backend/internal/ban"
 	"forum-backend/internal/comment"
 	"forum-backend/internal/config"
+	"forum-backend/internal/ddz"
 	"forum-backend/internal/floor"
 	"forum-backend/internal/follow"
 	"forum-backend/internal/hot"
@@ -65,6 +66,8 @@ type Deps struct {
 	// Pool 是台球对局的登记表。在 main 里建好再传进来，与 Hub 同理：
 	// 进程退出时 main 要能把它所有对局停掉。
 	Pool *pool.Manager
+	// Ddz 是斗地主牌桌的登记表，生命周期与 Pool 相同。
+	Ddz *ddz.Manager
 }
 
 // New 组装出完整的 HTTP 服务：创建 gin 引擎 → 装全局中间件 → 建各业务对象 → 注册路由。
@@ -86,6 +89,9 @@ func New(deps Deps) (*gin.Engine, error) {
 	}
 	if deps.Pool == nil {
 		return nil, errors.New("router: pool manager is required")
+	}
+	if deps.Ddz == nil {
+		return nil, errors.New("router: ddz manager is required")
 	}
 
 	// 管理员白名单为空时，创建活动接口对所有人都是 403。
@@ -214,6 +220,10 @@ func New(deps Deps) (*gin.Engine, error) {
 	// 邀请与房间走 REST：邀请卡片要能被通知中心拉取，刷新页面、换设备都不该丢。
 	poolInvites := pool.NewInvites()
 	poolRest := pool.NewHandler(deps.Pool, poolInvites, pool.NewStore(deps.DB), userSvc, deps.Hub)
+	// 斗地主的牌桌只在内存里：没有战绩与回放要落库，所以不需要 store。
+	// 昵称复用 userSvc，与台球一致——名字只能由服务端查，不能让客户端自报。
+	ddzWS := ddz.NewWSHandler(deps.Ddz, deps.JWT, userSvc, deps.WSOrigins)
+	ddzRest := ddz.NewHandler(deps.Ddz, userSvc)
 
 	// 私信的展示信息同样走 user.Briefs，所以只要 userSvc，不需要 follow。
 	messageSvc := message.NewService(deps.DB, userSvc)
@@ -349,6 +359,7 @@ func New(deps Deps) (*gin.Engine, error) {
 	wsGroup.GET("/notifications", wsHandler.Notifications)
 	wsGroup.GET("/stats", wsHandler.Stats)
 	wsGroup.GET("/game", poolHandler.Serve)
+	wsGroup.GET("/ddz", ddzWS.Serve)
 
 	// 认证的两个无状态入口单独建组。
 	//
@@ -433,6 +444,13 @@ func New(deps Deps) (*gin.Engine, error) {
 			auth.POST("/pool/matches/:id/rematch", poolRest.Rematch)
 			// 观战列表读的是内存里的 actor（正在打的对局），与上面的读库两条路。
 			auth.GET("/pool/live", poolRest.Live)
+
+			// ——斗地主—— 只有「开桌、进桌、看桌、离桌」四条：
+			// 开局之后的准备、叫分、出牌都在 /api/ws/ddz 上。
+			auth.POST("/ddz/tables", ddzRest.CreateTable)
+			auth.POST("/ddz/tables/join", ddzRest.JoinTable)
+			auth.GET("/ddz/tables/:id", ddzRest.Table)
+			auth.POST("/ddz/tables/:id/leave", ddzRest.LeaveTable)
 
 			// ——读接口—— 封禁只限制「制造内容」，不限制看内容：
 			// 把人也一并挡在外面，等于让他连自己以前发的东西都翻不到。

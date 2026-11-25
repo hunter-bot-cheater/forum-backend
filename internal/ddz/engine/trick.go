@@ -86,13 +86,13 @@ func NewTrick(hands [][]Card, first int) (*Trick, error) {
 // 任何一步不过都原样返回错误、不改状态，客户端可以改完重试，不会把轮次弄乱。
 func (t *Trick) Play(seat int, cards []Card) error {
 	if t.over {
-		return fmt.Errorf("engine: 这局已经结束，%d 号位不能再出牌", seat)
+		return fmt.Errorf("%w：%d 号位不能再出牌", ErrHandOver, seat)
 	}
 	if seat != t.current {
-		return fmt.Errorf("engine: 现在轮到 %d 号位出牌，%d 号位不能出", t.current, seat)
+		return fmt.Errorf("%w：现在轮到 %d 号位出牌，%d 号位不能出", ErrNotYourTurn, t.current, seat)
 	}
 	if len(cards) == 0 {
-		return fmt.Errorf("engine: 出牌不能为空，不想出请过牌")
+		return fmt.Errorf("%w：不想出请过牌", ErrEmptyPlay)
 	}
 
 	rest, err := removeCards(t.hands[seat], cards)
@@ -101,12 +101,12 @@ func (t *Trick) Play(seat int, cards []Card) error {
 	}
 	pattern, ok := Parse(cards)
 	if !ok {
-		return fmt.Errorf("engine: 这 %d 张牌不构成合法牌型", len(cards))
+		return fmt.Errorf("%w：这 %d 张牌不成牌型", ErrBadPattern, len(cards))
 	}
 	// 空场时随便出什么合法牌型，有牌就得压过去。
 	if t.lastSeat >= 0 {
 		if !pattern.Beats(t.last) {
-			return fmt.Errorf("engine: %s 压不过场上的%s", pattern.Kind, t.last.Kind)
+			return fmt.Errorf("%w：%s 压不过场上的%s", ErrTooSmall, pattern.Kind, t.last.Kind)
 		}
 	}
 
@@ -134,13 +134,13 @@ func (t *Trick) Play(seat int, cards []Card) error {
 // 领出的人不能过：场上没牌的时候「过」等于什么都不做，这局会卡死。
 func (t *Trick) Pass(seat int) error {
 	if t.over {
-		return fmt.Errorf("engine: 这局已经结束，%d 号位不能过牌", seat)
+		return fmt.Errorf("%w：%d 号位不能过牌", ErrHandOver, seat)
 	}
 	if seat != t.current {
-		return fmt.Errorf("engine: 现在轮到 %d 号位，%d 号位不能过", t.current, seat)
+		return fmt.Errorf("%w：现在轮到 %d 号位，%d 号位不能过", ErrNotYourTurn, t.current, seat)
 	}
 	if t.lastSeat < 0 {
-		return fmt.Errorf("engine: 场上是空的，领出方必须出牌")
+		return fmt.Errorf("%w：场上还是空的", ErrCannotPass)
 	}
 
 	t.passes++
@@ -230,7 +230,7 @@ func removeCards(hand []Card, cards []Card) ([]Card, error) {
 			}
 		}
 		if idx < 0 {
-			return nil, fmt.Errorf("engine: 手里没有 %s 这张牌", play)
+			return nil, fmt.Errorf("%w：手里没有 %s 这张牌", ErrNotInHand, play)
 		}
 		rest = append(rest[:idx], rest[idx+1:]...)
 	}
