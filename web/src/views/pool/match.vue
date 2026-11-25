@@ -403,7 +403,7 @@ import {
 import { buildShotSfx, sfx, type SfxCue } from '@/game/audio'
 import { ballLookOf } from '@/game/balls'
 import type { Point } from '@/game/geometry'
-import { predictShot, speedOfPower, type PredictedShot } from '@/game/predict'
+import { predictShot, type PredictedShot } from '@/game/predict'
 import {
   GameSocket,
   type AimData,
@@ -1434,13 +1434,11 @@ const aim = computed<AimLayer | null>(() => {
     power: power.value,
     locked: aimLocked.value,
     forbidden,
+    // 引导线只吃几何（phi 与球位），不吃加塞：拨塞时线不能动，
+    // 否则刚对好的方向要重对一遍。见 aim.ts 的 aimGuides。
     guides: forbidden
       ? { object: null, cue: null }
-      : aimGuides(balls.value, phi.value, hit, {
-          a: spinA.value,
-          b: spinB.value,
-          speed: speedOfPower(power.value),
-        }),
+      : aimGuides(balls.value, phi.value, hit),
   }
 })
 
@@ -1555,11 +1553,7 @@ const peerAim = computed<AimLayer | null>(() => {
     phi: state.phi,
     power: state.power,
     locked: false,
-    guides: aimGuides(balls.value, state.phi, hit, {
-      a: state.a,
-      b: state.b,
-      speed: speedOfPower(state.power),
-    }),
+    guides: aimGuides(balls.value, state.phi, hit),
   }
 })
 
@@ -2660,16 +2654,17 @@ function backToLobby() {
   void router.replace('/pool')
 }
 
-// cleanup 停止动画、计时器与连接。
-// 卸载与「回大厅」都走它，避免两处各写一份收尾逻辑漏掉一样东西。
-// onFirstGesture 是页面上的第一次按下/触摸：解锁音频并起环境音。
+// onFirstGesture 是页面上的第一次按下/触摸：解锁音频并起背景音乐。
 //
 // 只挂在 window 上、只跑一次：手机浏览器要求「声音必须由用户手势发起」，
-// 没有这一步，后面所有 sfx 调用都只会在控制台留一句警告。
+// 没有这一步，后面所有 sfx 调用都只会在控制台留一句警告，
+// 背景音乐也永远起不来（setMusic 只是记下「这一页要放哪首」）。
 function onFirstGesture() {
   sfx.unlock()
 }
 
+// cleanup 停止动画、计时器与连接。
+// 卸载与「回大厅」都走它，避免两处各写一份收尾逻辑漏掉一样东西。
 function cleanup() {
   disposed = true
   if (handle) {
@@ -2711,7 +2706,10 @@ function cleanup() {
   }
   toastTimers.clear()
   window.removeEventListener('pointerdown', onFirstGesture)
-  // 环境音跟着页面走：不主动停的话，退回大厅还在响。
+  // 音乐跟着页面走：不主动停的话，退回大厅还在响。
+  // 先清掉「这一页要放的曲子」再 suspend：不然下次进对局 unlock 时
+  // 会照旧把这页的曲子接上，看着像是没停。
+  sfx.setMusic(null)
   sfx.suspend()
   // 出杆兜底计时与本地轨迹都要一起收：留着的话组件已经销毁，
   // 超时回调仍会去改 ref、本地轨迹的 rAF 仍会继续往球位上写坐标。
@@ -2799,6 +2797,8 @@ onMounted(() => {
   // 浏览器不给没有用户手势的页面出声：把解锁挂在第一次 pointerdown 上。
   // once 就够——context 一旦创建并恢复，之后一直是通的。
   window.addEventListener('pointerdown', onFirstGesture, { once: true })
+  // 这一页放哪首曲子：只记下来，真正出声要等上面那个手势。
+  sfx.setMusic('pool')
 })
 
 onBeforeUnmount(cleanup)

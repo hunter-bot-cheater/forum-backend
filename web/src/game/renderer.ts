@@ -34,6 +34,10 @@ const SHADOW_SPREAD = 0.4
 const SHADOW_FADE = 4
 const BALL_GROWTH = 0.6
 
+// 球底离台面超过 1 毫米才算腾空。帧里的 z 会有 1e-6 量级的浮点残留，
+// 直接判 z > 0 会让静止的球也画影子。
+const AIRBORNE_Z = 0.001
+
 // 整帧用到的颜色。取值照着标准图（微信小游戏那张截图）取：外框是偏冷的
 // 中深灰、台呢是深草绿并在中间有一块受光、袋口是纯黑的洞。
 //
@@ -1415,30 +1419,40 @@ function drawBalls(
 ): void {
   const radiusPx = ballRadiusPx(t)
 
-  ctx.save()
-  ctx.fillStyle = COLORS.shadow
-  for (const ball of balls) {
-    if (!ball.on_table) {
-      continue
+  // 球影只在腾空时画。
+  //
+  // 原来每一颗都铺一个偏移的椭圆（rx 0.92R、再往右下挪 0.12R/0.18R，黑 0.26），
+  // 静止的球本来就不该有这种东西：它贴在台呢上，接触点是一条缝不是一块影子。
+  // 更糟的是椭圆比球宽，右边会露出四五个百分点的一道黑边——台阶上看着就是
+  // 「球旁边一圈脏东西」。腾空（z > 0）时才是真的需要影子来表达「球起来了」，
+  // 那时球与台面分开了，影子露在球外反而是对的。
+  const shadowOn = balls.some((ball) => ball.on_table && ball.z > AIRBORNE_Z)
+  if (shadowOn) {
+    ctx.save()
+    ctx.fillStyle = COLORS.shadow
+    for (const ball of balls) {
+      if (!ball.on_table || ball.z <= AIRBORNE_Z) {
+        continue
+      }
+      const center = worldToScreen(t, ball.x, ball.y)
+      // z 是球底离台面的高度，不是球心高度。腾空时影子变远变淡，
+      // 这是 2D 里唯一能表达「球飞起来了」的线索。
+      const lift = metersToPx(t, ball.z)
+      ctx.globalAlpha = Math.max(0.3, 1 - ball.z * SHADOW_FADE)
+      ctx.beginPath()
+      ctx.ellipse(
+        center.x + lift * SHADOW_SPREAD + radiusPx * 0.12,
+        center.y + lift * SHADOW_SPREAD + radiusPx * 0.18,
+        radiusPx * 0.92,
+        radiusPx * 0.7,
+        0,
+        0,
+        Math.PI * 2,
+      )
+      ctx.fill()
     }
-    const center = worldToScreen(t, ball.x, ball.y)
-    // z 是球底离台面的高度，不是球心高度。腾空时影子变远变淡，
-    // 这是 2D 里唯一能表达「球飞起来了」的线索。
-    const lift = metersToPx(t, ball.z)
-    ctx.globalAlpha = Math.max(0.3, 1 - ball.z * SHADOW_FADE)
-    ctx.beginPath()
-    ctx.ellipse(
-      center.x + lift * SHADOW_SPREAD + radiusPx * 0.12,
-      center.y + lift * SHADOW_SPREAD + radiusPx * 0.18,
-      radiusPx * 0.92,
-      radiusPx * 0.7,
-      0,
-      0,
-      Math.PI * 2,
-    )
-    ctx.fill()
+    ctx.restore()
   }
-  ctx.restore()
 
   // 贴图按物理像素取，2x 屏上号码边缘才不发虚。
   // 上限 48 像素：球在屏幕上只有三十来像素，再往上是白算——
@@ -1721,6 +1735,12 @@ function ballShade(side: number): HTMLCanvasElement | null {
   // 亮度分布是「中间略亮、边上明显暗」：球面法线越接近轮廓越背离光源，
   // 真实台球的轮廓一圈本来就暗，全靠这一圈才有体积。峰值只给 0.24 白，
   // 再多球色就被冲淡了——一号球会变成奶黄球、八号球发灰。
+  //
+  // 暗的那一段起点与深度都收过一档（原 0.72/0.1、0.9/0.32、1.0/0.52）：
+  // 0.52 的黑在球缘压出来的一圈比台呢还暗，绿球看着像描了一道黑边——
+  // 手机上球只有十来像素，这一圈占了边缘两三像素，就是「球周围有黑色」。
+  // 现在 1.0 处只到 0.26：绿球的边缘亮度与台呢基本持平，圈的形状还在，
+  // 但不再是一条黑箍。改这个数前先量「球缘亮度 / 台呢亮度」，别凭感觉。
   const shade = ctx.createRadialGradient(
     c - c * 0.16,
     c - c * 0.34,
@@ -1732,9 +1752,9 @@ function ballShade(side: number): HTMLCanvasElement | null {
   shade.addColorStop(0, 'rgba(255, 255, 255, 0.24)')
   shade.addColorStop(0.26, 'rgba(255, 255, 255, 0.11)')
   shade.addColorStop(0.52, 'rgba(255, 255, 255, 0)')
-  shade.addColorStop(0.72, 'rgba(0, 0, 0, 0.1)')
-  shade.addColorStop(0.9, 'rgba(0, 0, 0, 0.32)')
-  shade.addColorStop(1, 'rgba(0, 0, 0, 0.52)')
+  shade.addColorStop(0.8, 'rgba(0, 0, 0, 0.06)')
+  shade.addColorStop(0.93, 'rgba(0, 0, 0, 0.16)')
+  shade.addColorStop(1, 'rgba(0, 0, 0, 0.26)')
   ctx.fillStyle = shade
   ctx.fillRect(0, 0, side, side)
 
@@ -2036,8 +2056,10 @@ function contactShadowSprite(): HTMLCanvasElement | null {
   }
   const c = side / 2
   const g = ctx.createRadialGradient(c, c, 0, c, c, c)
-  g.addColorStop(0, 'rgba(0, 0, 0, 0.42)')
-  g.addColorStop(0.5, 'rgba(0, 0, 0, 0.18)')
+  // 0.42 的黑压在两球相切处是一块明显的黑斑（手机上尤其脏），
+  // 收到 0.30：缝隙还看得见，但不再比球本身还黑。
+  g.addColorStop(0, 'rgba(0, 0, 0, 0.3)')
+  g.addColorStop(0.5, 'rgba(0, 0, 0, 0.12)')
   g.addColorStop(1, 'rgba(0, 0, 0, 0)')
   ctx.fillStyle = g
   ctx.fillRect(0, 0, side, side)

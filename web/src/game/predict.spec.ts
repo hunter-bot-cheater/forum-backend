@@ -355,18 +355,28 @@ describe('加塞', () => {
   //
   // 这是真实台球的「甩球」（throw）。以前的模型让目标球永远走球心连线，
   // 满塞打出去和空杆一模一样，玩家会发现塞在撞球时毫无作用。
-  it('加塞把目标球甩偏，左右塞方向相反', () => {
+  //
+  // 但量必须小：2026-11-26 按实机反馈把上限从 5° 收到 1.2°，
+  // 因为引导线只按几何画，甩 5° 会让「线指着袋口、球从袋角溜过去」。
+  // 所以这里锁的是「有一点点、方向对、别超过 1.5°」，不是「看得见」。
+  it('加塞把目标球甩偏一点点，左右塞方向相反', () => {
     const plain = (dirOf(straightHit(0, 0))! * 180) / Math.PI
     const right = (dirOf(straightHit(0, 1))! * 180) / Math.PI
     const left = (dirOf(straightHit(0, -1))! * 180) / Math.PI
 
     // 不加塞时就是球心连线。
     expect(plain).toBeCloseTo(0, 6)
-    // 满塞在 2.4 m/s 的球速下应当偏出零点几度：太小看不见，超过 5° 就不真实了。
-    expect(Math.abs(right)).toBeGreaterThan(0.3)
-    expect(Math.abs(right)).toBeLessThan(5)
+    // 常规球速（2.4 m/s）下只有零点几度：偏离球心连线，但不足以让一米的球打丢。
+    expect(Math.abs(right)).toBeGreaterThan(0.05)
+    expect(Math.abs(right)).toBeLessThan(1.5)
     // 左右镜像。
     expect(right).toBeCloseTo(-left, 6)
+  })
+
+  // 慢速加塞是最容易甩偏的一档，上限也就是那一档。
+  it('最坏情况（慢球＋半塞）也在一度上下', () => {
+    expect(Math.abs(spinThrowDeg(0.5, 0.7, 0))).toBeGreaterThan(0.5)
+    expect(Math.abs(spinThrowDeg(0.5, 0.7, 0))).toBeLessThan(1.5)
   })
 
   // 甩球曲线本身：资料里那几个特征点必须成立。
@@ -393,26 +403,32 @@ describe('加塞', () => {
     expect(spinThrowDeg(0.5, 1, 0)).toBe(-spinThrowDeg(-0.5, 1, 0))
   })
 
-  // 引导线要跟着甩球角一起偏，否则「线指着袋口、球擦着袋角走」。
-  it('引导线的目标球段与预测的甩出方向一致', () => {
+  // 引导线不吃加塞：这条是 2026-11-26 用户明确要求的行为。
+  //
+  // 玩家先用几何把球对准袋口，再去拨塞——拨的时候线一动，刚对好的方向就白对了。
+  // 以前按甩球角把目标球那段旋过去，实机反馈「一拖加塞线就跑了」，
+  // 而且正碰那种 sinθ 本该是 0 的球会凭空多出一根母球分离线。
+  //
+  // 断言两头：引导线仍等于球心连线（与不加塞的实际去向完全重合），
+  // 与实际带塞去向的差不超过 1.5°（甩球上限已经收到 1.2°）。
+  it('引导线不随加塞变化，且仍在真实去向的半度以内', () => {
     const balls: BallState[] = [
       { id: 'cue', x: 0.3, y: 0.99, z: 0, on_table: true },
       { id: '1', x: 0.6, y: 0.99, z: 0, on_table: true },
     ]
     const hit = aimFromCue(balls, 0)
-    const guides = aimGuides(balls, 0, hit, {
-      a: 1,
-      b: 0,
-      speed: speedOfPower(powerForSpeed(MEDIUM_SPEED)),
-    })
+    const guides = aimGuides(balls, 0, hit)
     expect(guides.object).not.toBeNull()
 
     const from = guides.object!
     const guideDeg =
       (Math.atan2(from.to.y - from.from.y, from.to.x - from.from.x) * 180) / Math.PI
-    const realDeg = (dirOf(straightHit(0, 1))! * 180) / Math.PI
-    // 引导线用的是出杆初速，实际撞上时球已经掉了几 % 速度，差 0.2° 以内算对上。
-    expect(Math.abs(guideDeg - realDeg)).toBeLessThan(0.2)
+    // 引导线就是球心连线：不加塞时的实际去向与它完全重合。
+    const plainDeg = (dirOf(straightHit(0, 0))! * 180) / Math.PI
+    expect(Math.abs(guideDeg - plainDeg)).toBeLessThan(0.05)
+    // 满塞的实际去向也只差一点点，引导线不会被玩家看出来「骗人」。
+    const spinDeg = (dirOf(straightHit(0, 1))! * 180) / Math.PI
+    expect(Math.abs(guideDeg - spinDeg)).toBeLessThan(1.5)
   })
 
   // 库边是侧旋唯一的作用点：同一副塞在上下两条库上把球带向相反的方向，

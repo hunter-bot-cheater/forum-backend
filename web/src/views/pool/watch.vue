@@ -81,7 +81,6 @@ import PoolTable from '@/components/pool/PoolTable.vue'
 import SeatCard from '@/components/pool/SeatCard.vue'
 import { applySample, playShot, SHOT_PLAY_RATE, type PlayHandle } from '@/game/animator'
 import { aimFromCue, aimGuides } from '@/game/aim'
-import { speedOfPower } from '@/game/predict'
 import {
   CLOSE_SPECTATOR_FULL,
   GameSocket,
@@ -208,11 +207,8 @@ const aimLayer = computed<AimLayer | null>(() => {
     phi: state.phi,
     power: state.power,
     locked: false,
-    guides: aimGuides(balls.value, state.phi, hit, {
-      a: state.a,
-      b: state.b,
-      speed: speedOfPower(state.power),
-    }),
+    // 观战看到的线要与对局页一模一样：都不吃加塞。
+    guides: aimGuides(balls.value, state.phi, hit),
   }
 })
 

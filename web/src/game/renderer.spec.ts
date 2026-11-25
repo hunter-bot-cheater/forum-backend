@@ -159,24 +159,34 @@ describe('drawScene：球', () => {
     }
   })
 
-  it('球的绘制发生在影子之后：影子都在第一颗球之前', () => {
-    const ctx = createFakeCtx()
-    drawScene(ctx, { width: 390, height: 844 }, { balls: rackState() }, 2)
-    const firstDraw = ctx.calls.findIndex((c) => c.method === 'drawImage')
-    expect(firstDraw).toBeGreaterThan(-1)
+  it('静止的球不铺影子，腾空的球才铺，且影子都在球之前', () => {
+    // 摆完球全都是 z=0，一颗影都不该有。
+    //
+    // 以前每颗球都铺一个偏移的椭圆，椭圆比球宽、往右下挪，露在球外的那一小道
+    // 黑边在手机上就是「球周围一圈黑」。静止球贴在台呢上，接触点是一条缝，
+    // 不存在这么一块影子。
+    const resting = createFakeCtx()
+    drawScene(resting, { width: 390, height: 844 }, { balls: rackState() }, 2)
+    expect(resting.calls.filter((c) => c.method === 'ellipse')).toHaveLength(0)
 
-    // 影子是 ellipse + fill，球体高光也是 ellipse，所以只看前 16 个：
-    // 它们必须全部落在第一次 drawImage 之前。
+    // 抬到 5cm 高才画：这时球与台面分开了，影子露在球外反而是对的。
+    const flying = createFakeCtx()
+    drawScene(
+      flying,
+      { width: 390, height: 844 },
+      { balls: [{ id: 'cue', x: 0.5, y: 0.5, z: 0.05, on_table: true }] },
+      2,
+    )
     const ellipses: number[] = []
-    ctx.calls.forEach((call, index) => {
+    flying.calls.forEach((call, index) => {
       if (call.method === 'ellipse') {
         ellipses.push(index)
       }
     })
-    expect(ellipses.length).toBeGreaterThanOrEqual(16)
-    for (const index of ellipses.slice(0, 16)) {
-      expect(index).toBeLessThan(firstDraw)
-    }
+    expect(ellipses).toHaveLength(1)
+    const firstDraw = flying.calls.findIndex((c) => c.method === 'drawImage')
+    expect(firstDraw).toBeGreaterThan(-1)
+    expect(ellipses[0]).toBeLessThan(firstDraw)
   })
 
   it('落袋的球不画', () => {

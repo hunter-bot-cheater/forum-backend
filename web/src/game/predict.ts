@@ -175,7 +175,19 @@ const FOLLOW_GAIN = 0.45
 // 不做「偏杆」（squirt/deflection）：真实里加塞会让母球出射方向偏离球杆
 // 指向 2~3°，但那样一来引导线画的就不是球实际走的方向，玩家会立刻
 // 反馈「线在骗人」。这是有意省略，不是漏了。
-const THROW_MAX_DEG = 5
+//
+// 上限从 5° 收到 1.2°（2026-11-26 按实机反馈定的）。
+//
+// 5° 是 Dr. Dave 实测的**上限**，只在「慢球＋中杆＋半颗塞」那个甜区里出现；
+// 但它和引导线冲突：引导线只按几何画（见 aim.ts），慢速加塞打一个直球时
+// 目标球会跑偏将近 5°，一米外偏出 8 厘米，几乎半个球——线指着袋口、
+// 球从袋角溜过去/弹出来，玩家会认为这是 bug，而不是物理。
+// 玩家的直觉是「加塞是让母球走位用的，目标球该往哪走还往哪走」，
+// 这句话本身也接近事实：正常杆速下甩球只有零点几度。
+// 收小之后：常规球速 0.2°，慢速半塞 1°，与引导线的差都在半个球以内；
+// 塞真正起作用的地方仍然是撞库（CUSHION_SPIN_GAIN）与母球走位。
+// 曲线形状（半塞最大、满塞更小、高低杆压掉大半、球越快甩越少）没有动。
+const THROW_MAX_DEG = 1.2
 const SHOT_SPIN_TRANSFER = 0.25
 const SHOT_SPIN_KEEP = 0.75
 
@@ -248,6 +260,7 @@ export function spinThrowDeg(a: number, speed: number, b: number): number {
   const speedFactor = 1 / (1 + (speed / 1.6) ** 2)
   // 高杆低杆压掉四分之三。
   const stunFactor = 1 - 0.75 * Math.abs(b)
+  // 上限 1.2° 是「几乎不改方向」的量级，见 THROW_MAX_DEG 的注释。
   const deg = THROW_MAX_DEG * spinFactor * speedFactor * stunFactor
   return a > 0 ? -deg : deg
 }

@@ -286,3 +286,38 @@ describe('aimGuides：被挡住的去路', () => {
     expect(length).toBeGreaterThan(0.3)
   })
 })
+
+// 引导线只由几何决定，与杆法无关。
+//
+// 曾经这里吃一个 AimSpin，按甩球角把目标球段旋过去几度。实机反馈是
+// 「一拖加塞线就跑了」——玩家刚用几何把球对准袋口，再拨塞时线离开袋口，
+// 他得重对一遍。更糟的是正碰：sinθ 本该是 0、母球那条线本来不画，
+// 被旋出 4° 之后凭空多出一根分离线。
+describe('aimGuides：不吃杆法', () => {
+  it('正碰永远没有母球分离线', () => {
+    const target = ball('3', cue.x + 0.15, cue.y)
+    const phi = 0
+    const hit = aimFromCue([cue, target], phi)
+    expect(hit.kind).toBe('ball')
+    // 正碰：母球停住，不该有分离线。
+    expect(aimGuides([cue, target], phi, hit).cue).toBeNull()
+  })
+
+  it('目标球段就是球心连线', () => {
+    // 斜着瞄一颗球，幽灵球心到目标球心的连线朝右上。
+    const target = ball('3', cue.x + 0.15, cue.y + 0.05)
+    const phi = 0
+    const hit = aimFromCue([cue, target], phi)
+    const guides = aimGuides([cue, target], phi, hit)
+    expect(guides.object).not.toBeNull()
+    if (!guides.object) {
+      return
+    }
+    const deg =
+      (Math.atan2(guides.object.to.y - guides.object.from.y, guides.object.to.x - guides.object.from.x) *
+        180) /
+      Math.PI
+    const want = (Math.atan2(target.y - hit.y, target.x - hit.x) * 180) / Math.PI
+    expect(deg).toBeCloseTo(want, 6)
+  })
+})
