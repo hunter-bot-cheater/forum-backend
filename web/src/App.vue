@@ -26,10 +26,15 @@ import InviteRequest from '@/components/pool/InviteRequest.vue'
 
 const route = useRoute()
 
-// routeKey 只在「同一条路由、不同参数」有意义的那两页给出值。
+// routeKey 只在「同一条路由、不同参数」有意义的那几页给出值。
 // 其它页面返回 undefined，等同不加 key，保持原来的复用行为。
 const routeKey = computed(() => {
   if (route.name === 'PoolMatch' || route.name === 'PoolReplay') {
+    return route.fullPath
+  }
+  // 斗地主「再来一局」仍然停在同一张桌上，但换桌（从链接进另一桌）
+  // 会换 :id 而沿用同一个组件——不重建的话连接还指着上一桌的牌。
+  if (route.name === 'DdzTable') {
     return route.fullPath
   }
   return undefined

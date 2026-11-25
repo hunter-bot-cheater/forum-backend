@@ -95,13 +95,14 @@ const userStore = useUserStore()
 const im = useImStore()
 const notification = useNotificationStore()
 
-// 主导航三项。台球放在最后而不是塞进右侧图标区：
-// 它是一条独立的玩法主线（约人、开局、打完一局），
+// 主导航四项。台球与斗地主放在最后而不是塞进右侧图标区：
+// 它们是两条独立的玩法主线（约人、开局、打完一局），
 // 和「私信/通知」那种「有未读才去看」的入口不是一类东西。
 const navs = [
   { path: '/articles', label: '文章' },
   { path: '/hot', label: '热榜' },
   { path: '/pool', label: '台球' },
+  { path: '/ddz', label: '斗地主' },
 ]
 
 // 详情页 /articles/:id 也要让「文章」保持选中：

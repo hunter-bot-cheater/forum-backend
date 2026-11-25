@@ -135,6 +135,22 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/pool/records.vue'),
         meta: { title: '我的战绩' },
       },
+      {
+        // 斗地主大厅：开一桌或按房号进桌。
+        // 不设 public：建桌、进桌都要求登录，游客进来只会满屏报错。
+        path: 'ddz',
+        name: 'DdzLobby',
+        component: () => import('@/views/ddz/lobby.vue'),
+        meta: { title: '斗地主' },
+      },
+      {
+        // 分享链接：/ddz/join/123456。落在大厅组件上，挂载时自动进桌，
+        // 从微信里点开的人不用再手抄六位数字。
+        path: 'ddz/join/:code',
+        name: 'DdzJoin',
+        component: () => import('@/views/ddz/lobby.vue'),
+        meta: { title: '加入牌桌' },
+      },
     ],
   },
   {
@@ -163,6 +179,17 @@ const routes: RouteRecordRaw[] = [
     name: 'PoolWatch',
     component: () => import('@/views/pool/watch.vue'),
     meta: { title: '观战' },
+    props: true,
+  },
+  {
+    // 斗地主牌桌：同样不套 Layout。牌桌要占满视口，
+    // 顶栏与 20px 内边距都会把桌子挤小，还会让手牌超出可视高度。
+    // 观战与坐下是同一个页面：状态里 you = -1 就是观战，
+    // 分成两页的话「坐下之后要跳一次地址」，看起来像换了一局。
+    path: '/ddz/table/:id',
+    name: 'DdzTable',
+    component: () => import('@/views/ddz/table.vue'),
+    meta: { title: '斗地主牌桌' },
     props: true,
   },
   { path: '/:pathMatch(.*)*', redirect: '/articles' },
