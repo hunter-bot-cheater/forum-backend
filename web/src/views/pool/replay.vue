@@ -278,9 +278,9 @@ function explainBlocked(error: unknown): boolean {
   return false
 }
 
-// back 回战绩页。
+// back 回台球大厅。回放原本是从战绩页点进来的，战绩页下线之后退回大厅。
 function back() {
-  goBack(router, '/pool/records')
+  goBack(router, '/pool')
 }
 
 onMounted(load)

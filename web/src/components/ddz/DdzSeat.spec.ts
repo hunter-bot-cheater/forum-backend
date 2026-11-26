@@ -114,14 +114,14 @@ describe('DdzSeat 状态标记', () => {
     expect(botOffline.find('.ds__flag--warn').exists()).toBe(false)
   })
 
-  it('轮到他时才画读秒环，环的缺口跟着剩余比例走', () => {
+  it('轮到他时才画读秒圆，环的缺口跟着剩余比例走', () => {
     const idle = root({ player: player(), seat: 1, active: false, remainMs: 5000, totalMs: 20000 })
-    expect(idle.find('.ds__ring').exists()).toBe(false)
+    expect(idle.find('.dc-clock').exists()).toBe(false)
 
     const active = root({ player: player(), seat: 1, active: true, remainMs: 5000, totalMs: 20000 })
-    const ring = active.find('.ds__ring-fg')
+    const ring = active.find('.dc-clock__fg')
     expect(ring.exists()).toBe(true)
-    expect(active.find('.ds__secs').text()).toBe('5')
+    expect(active.find('.dc-clock__num').text()).toBe('5')
 
     // 走过四分之一，环就该只留四分之三的缺口（offset = 周长 × 0.75）。
     const circumference = 2 * Math.PI * 46
@@ -131,8 +131,13 @@ describe('DdzSeat 状态标记', () => {
 
   it('剩余时间比总时长还大时不倒着长，比例夹在 1', () => {
     const wrapper = root({ player: player(), seat: 1, active: true, remainMs: 30000, totalMs: 20000 })
-    const offset = Number(wrapper.find('.ds__ring-fg').attributes('stroke-dashoffset'))
+    const offset = Number(wrapper.find('.dc-clock__fg').attributes('stroke-dashoffset'))
     expect(offset).toBeCloseTo(0, 1)
+  })
+
+  it('自己的座位不挂读秒圆：读数由操作行右边那颗显示', () => {
+    const me = root({ player: player(), seat: 0, isMe: true, active: true, remainMs: 5000, totalMs: 20000 })
+    expect(me.find('.dc-clock').exists()).toBe(false)
   })
 })
 

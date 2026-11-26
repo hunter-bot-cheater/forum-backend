@@ -19,29 +19,23 @@
     <div class="ds__top">
       <div class="ds__avatar">
         <span class="ds__initial">{{ initial }}</span>
-
-        <!-- 读秒环压在头像外面，从 12 点顺时针走完一圈。
-             用 SVG 而不是 conic-gradient：圆环要描边露出来才有「计时」的感觉，
-             conic-gradient 只能画实心扇形。 -->
-        <svg v-if="active && totalMs > 0" class="ds__ring" viewBox="0 0 100 100" aria-hidden="true">
-          <circle class="ds__ring-bg" cx="50" cy="50" r="46" />
-          <circle
-            class="ds__ring-fg"
-            cx="50"
-            cy="50"
-            r="46"
-            :stroke-dasharray="CIRCUMFERENCE"
-            :stroke-dashoffset="offset"
-          />
-        </svg>
-
-        <span v-if="active && totalMs > 0" class="ds__secs">{{ secs }}</span>
       </div>
 
       <!-- 剩几张：一张立着的小白牌，数字写在上面。
            不再画一叠牌背：17 张要渲染 17 个元素，手机上又小又糊，
            而这行数字才是真正要看的东西。自己的座位不画——手牌就在下面摊着。 -->
       <span v-if="!isMe && count > 0" class="ds__count">{{ count }}</span>
+
+      <!-- 读秒圆挂在张数牌外侧（见 .ds__top 的 row-reverse，左家会自动镜像），
+           与张数牌等高，数字写在圈里。自己的读秒不放这儿：自己的座位在左下角，
+           那个位置会被手牌和按钮挤住，改成挂在操作行右边（见 table.vue）。 -->
+      <DdzClock
+        v-if="!isMe && active && totalMs > 0"
+        class="ds__clock"
+        :remain-ms="remainMs"
+        :total-ms="totalMs"
+        :size="44"
+      />
     </div>
 
     <div class="ds__info">
@@ -69,6 +63,7 @@
 // 座位卡。只做展示，不发任何请求：
 // 「你能不能准备、能不能出牌」由牌桌页按阶段判断，组件不该知道规则。
 import { computed } from 'vue'
+import DdzClock from './DdzClock.vue'
 import type { DdzPlayer } from '@/game/ddz/types'
 
 const props = withDefaults(
@@ -91,9 +86,6 @@ const props = withDefaults(
   }>(),
   { active: false, remainMs: 0, totalMs: 0, isMe: false, note: '', bubble: '', from: 'me' },
 )
-
-// 圆周长按半径 46 算（viewBox 是 100×100），与模板里的 r 必须一致。
-const CIRCUMFERENCE = 2 * Math.PI * 46
 
 // 头像底色按座位号取色相：同一桌里三个人一眼能分开，
 // 又不至于每次进入同一桌就换一套颜色。
@@ -156,24 +148,6 @@ const emojiOnly = computed(() => {
   }
   return Array.from(text).length <= 4
 })
-
-// 剩余比例。夹在 0~1 之间：快照到得晚一点时 remainMs 可能比总时长还大，
-// 不夹的话环会「倒着长」。
-const ratio = computed(() => {
-  if (props.totalMs <= 0) {
-    return 0
-  }
-  const value = props.remainMs / props.totalMs
-  if (value < 0) {
-    return 0
-  }
-  if (value > 1) {
-    return 1
-  }
-  return value
-})
-
-const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 </script>
 
 <style scoped>
@@ -238,48 +212,11 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
     0 3px 10px rgba(0, 0, 0, 0.32);
 }
 
-.ds__ring {
-  position: absolute;
-  inset: -4px;
-  width: calc(100% + 8px);
-  height: calc(100% + 8px);
-  transform: rotate(-90deg);
-  /* 从 12 点开始走：SVG 的起点在 3 点，整体转 -90 度。 */
-}
-
-.ds__ring-bg,
-.ds__ring-fg {
-  fill: none;
-  stroke-width: 7;
-}
-
-.ds__ring-bg {
-  stroke: rgba(255, 255, 255, 0.16);
-}
-
-.ds__ring-fg {
-  stroke: #ffc452;
-  stroke-linecap: round;
-  /* 偏移量由脚本算，这里只给过渡：每收到一条快照会跳一次，
-     补一个短过渡让圈走得顺一点，而不是一格一格跳。 */
-  transition: stroke-dashoffset 0.25s linear;
-}
-
-.ds__secs {
-  position: absolute;
-  right: -5px;
-  bottom: -3px;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  border-radius: 10px;
-  background: #ffc452;
-  color: #3b2405;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 20px;
-  text-align: center;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+/* 读秒圆紧挨着张数牌：两者是「还剩多少」的一整组，间距只留 8px。
+   flex 的 gap 是 12（头像与张数牌之间要松一点），这里用负 margin 收回来，
+   不为一处的间距把整组拆开。 */
+.ds__clock {
+  margin-left: -4px;
 }
 
 /* 剩几张：一张立着的小牌，底面就是牌背（深红 + 金色菱纹），
@@ -517,13 +454,12 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   transform: translateY(4px);
 }
 
-/* 系统里关掉了动画的人不该看到任何过渡。 */
+/* 系统里关掉了动画的人不该看到任何过渡。读秒环的过渡在 DdzClock 里自己处理。 */
 @media (prefers-reduced-motion: reduce) {
   .ds-pop-enter-active,
   .ds-pop-leave-active,
   .ds-bubble-pop-enter-active,
-  .ds-bubble-pop-leave-active,
-  .ds__ring-fg {
+  .ds-bubble-pop-leave-active {
     transition: none;
   }
 }

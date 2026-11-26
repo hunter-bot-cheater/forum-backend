@@ -390,9 +390,10 @@ describe('人机对战', () => {
 
     expect(mocks.bot).toHaveBeenCalledTimes(1)
     expect(mocks.replace).toHaveBeenCalledWith('/pool/match/66')
-    // 页头那一排只剩「输入房号」与「我的战绩」。
+    // 页头那一排只剩「输入房号」：战绩入口已经撤掉了。
     const tools = wrapper.findAll('.pl__tool').map((item) => item.text())
     expect(tools).not.toContain('人机对战')
+    expect(tools).not.toContain('我的战绩')
   })
 
   // 对面已经坐了人时不该再出现这一行：那会儿想打球就是跟他打。

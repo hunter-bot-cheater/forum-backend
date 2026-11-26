@@ -154,27 +154,26 @@
         </div>
       </div>
 
-      <!-- 自己出的牌 + 一行状态，落在桌心偏下那块空地（也就是按钮上方）。 -->
-      <div class="dt__mid">
-        <div class="dt__play dt__play--me">
-          <span v-if="passed.includes(me) && !playedOf(me).length" class="dt__pass">不要</span>
-          <div v-else class="dt__played">
-            <DdzCard
-              v-for="(card, i) in playedOf(me)"
-              :key="i"
-              :card="card"
-              size="sm"
-              :style="{ zIndex: i }"
-            />
-          </div>
+      <!-- 自己出的牌 + 一行状态：状态钉在屏幕正中，自己出的牌落在正中偏下，
+           两者一上一下错开，也不会碰到左右两家那两条牌带。 -->
+      <div class="dt__play dt__play--me">
+        <span v-if="passed.includes(me) && !playedOf(me).length" class="dt__pass">不要</span>
+        <div v-else class="dt__played">
+          <DdzCard
+            v-for="(card, i) in playedOf(me)"
+            :key="i"
+            :card="card"
+            size="sm"
+            :style="{ zIndex: i }"
+          />
         </div>
+      </div>
 
-        <div class="dt__status">
-          <p class="dt__tip">{{ statusText }}</p>
-          <Transition name="dt-fade">
-            <p v-if="notice" class="dt__notice">{{ notice }}</p>
-          </Transition>
-        </div>
+      <div class="dt__status">
+        <p class="dt__tip">{{ statusText }}</p>
+        <Transition name="dt-fade">
+          <p v-if="notice" class="dt__notice">{{ notice }}</p>
+        </Transition>
       </div>
     </main>
 
@@ -182,6 +181,18 @@
          自己的头像钉在操作行最左边（屏幕左下角），不占按钮的位置——
          占一列的话按钮会跟着往右偏，永远差半个头像的宽度居中不了。 -->
     <section class="dt__mine" :class="{ 'is-watch': me < 0 }">
+      <!-- 等待阶段把邀请做成台球那条桌布绿的横条：
+           等人时最想干的事就是把链接发出去，埋在两个按钮里没人找得到。
+           开局之后它自己消失，牌桌上不再需要这条。 -->
+      <button v-if="code && phase === 'waiting'" class="dt__share" type="button" @click="copyInvite">
+        <span class="dt__share-mark" aria-hidden="true">♠</span>
+        <span class="dt__share-text">
+          <strong>把这张牌桌发给朋友</strong>
+          <span>发到群里，谁先点开谁上桌</span>
+        </span>
+        <span class="dt__share-go">复制链接</span>
+      </button>
+
       <footer class="dt__actions">
         <div v-if="me >= 0" class="dt__mine-seat">
           <DdzSeat
@@ -197,59 +208,68 @@
         </div>
 
         <!-- 操作区。按阶段换一套按钮，不把两套都渲染出来再藏起来：
-             藏起来的那套仍然能被 Tab 键和读屏软件碰到。 -->
-        <template v-if="!canAct">
-          <span class="dt__wait">{{ hintLine }}</span>
-        </template>
+             藏起来的那套仍然能被 Tab 键和读屏软件碰到。
+             外面这层 .dt__btns 是读秒的锚：按钮的个数按阶段变（叫分四个、出牌三个），
+             读秒得贴着「最后一颗按钮」的右边，不能按屏幕宽度算死。 -->
+        <div class="dt__btns">
+          <template v-if="!canAct">
+            <span class="dt__wait">{{ hintLine }}</span>
+          </template>
 
-        <template v-else-if="phase === 'waiting'">
-          <!-- 准备按钮是切换：已经准备了再点就是取消。
-               原来它一直是「已准备」的灰按钮，点了没反应——想等人齐了再开
-               只能退出重进，而重进之后座位还是他的、准备状态也还在。 -->
-          <button
-            class="dt__btn"
-            :class="{ 'dt__btn--primary': !myReady }"
-            type="button"
-            @click="onReady"
-          >
-            {{ myReady ? '取消准备' : '准备' }}
-          </button>
-          <button v-if="code" class="dt__btn" type="button" @click="inviteOpen = true">邀请</button>
-          <button v-if="code" class="dt__btn" type="button" @click="copyInvite">复制邀请</button>
-        </template>
+          <template v-else-if="phase === 'waiting'">
+            <!-- 准备按钮是切换：已经准备了再点就是取消。
+                 原来它一直是「已准备」的灰按钮，点了没反应——想等人齐了再开
+                 只能退出重进，而重进之后座位还是他的、准备状态也还在。 -->
+            <button
+              class="dt__btn"
+              :class="{ 'dt__btn--primary': !myReady }"
+              type="button"
+              @click="onReady"
+            >
+              {{ myReady ? '取消准备' : '准备' }}
+            </button>
+            <button v-if="code" class="dt__btn" type="button" @click="inviteOpen = true">邀请</button>
+          </template>
 
-        <template v-else-if="phase === 'bidding' && activeSeat === me">
-          <button
-            v-for="score in choices"
-            :key="score"
-            class="dt__btn"
-            :class="{ 'dt__btn--primary': score === 3 }"
-            type="button"
-            @click="onBid(score)"
-          >
-            {{ score === 0 ? '不叫' : score + ' 分' }}
-          </button>
-        </template>
+          <template v-else-if="phase === 'bidding' && activeSeat === me">
+            <button
+              v-for="score in choices"
+              :key="score"
+              class="dt__btn"
+              :class="{ 'dt__btn--primary': score === 3 }"
+              type="button"
+              @click="onBid(score)"
+            >
+              {{ score === 0 ? '不叫' : score + ' 分' }}
+            </button>
+          </template>
 
-        <!-- 只在轮到自己出牌时出现：不是自己的回合，这三个按钮一个也点不动，
-             摆着只会让人以为界面卡住了。 -->
-        <template v-else-if="phase === 'playing' && myTurn">
-          <button class="dt__btn" type="button" @click="onHint">提示</button>
-          <button class="dt__btn" type="button" :disabled="!canPass" @click="onPass">不要</button>
-          <button
-            class="dt__btn dt__btn--primary"
-            type="button"
-            :disabled="selected.length === 0"
-            @click="onPlay"
-          >
-            出牌
-          </button>
-        </template>
+          <!-- 只在轮到自己出牌时出现：不是自己的回合，这三个按钮一个也点不动，
+               摆着只会让人以为界面卡住了。 -->
+          <template v-else-if="phase === 'playing' && myTurn">
+            <button class="dt__btn" type="button" @click="onHint">提示</button>
+            <button class="dt__btn" type="button" :disabled="!canPass" @click="onPass">不要</button>
+            <button
+              class="dt__btn dt__btn--primary"
+              type="button"
+              :disabled="selected.length === 0"
+              @click="onPlay"
+            >
+              出牌
+            </button>
+          </template>
 
-        <template v-else-if="phase === 'settled'">
-          <button class="dt__btn dt__btn--primary" type="button" @click="onRestart">再来一局</button>
-          <button class="dt__btn" type="button" @click="leave">离开</button>
-        </template>
+          <template v-else-if="phase === 'settled'">
+            <button class="dt__btn dt__btn--primary" type="button" @click="onRestart">再来一局</button>
+            <button class="dt__btn" type="button" @click="leave">离开</button>
+          </template>
+
+          <!-- 自己的读秒挂在按钮右边：头像在左下角，数字挂在头像角上既挤又看不清；
+               按钮这一行的右边正好空着，与自己回合的按钮同高，一眼能看到。 -->
+          <div v-if="me >= 0 && activeSeat === me && remainMs > 0" class="dt__clock">
+            <DdzClock :remain-ms="remainMs" :total-ms="turnTotal" :size="46" />
+          </div>
+        </div>
 
         <!-- 右下角：倍数在左、聊天在右，与牌桌上的习惯一致。
              倍数从顶栏挪下来之后，顶栏只剩房号与底牌，窄屏也不挤。 -->
@@ -436,6 +456,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import DdzCard from '@/components/ddz/DdzCard.vue'
+import DdzClock from '@/components/ddz/DdzClock.vue'
 import DdzSeat from '@/components/ddz/DdzSeat.vue'
 import DdzInviteSheet from '@/components/ddz/DdzInviteSheet.vue'
 import { leaveDdzTable } from '@/api/ddz'
@@ -1571,9 +1592,10 @@ onBeforeUnmount(() => {
   transform: translateY(-50%);
 }
 
-/* 对家坐在正中上方，他的牌挂在中间偏上（见 .dt__play--top）。 */
+/* 对家坐在正中上方，贴到桌面最顶：他上面没有别的东西了（顶栏在外层），
+   留 4px 只会让他跟下面那手牌挤在一起。 */
 .dt__cell--top {
-  top: 4px;
+  top: 0;
   left: 50%;
   transform: translateX(-50%);
 }
@@ -1587,20 +1609,21 @@ onBeforeUnmount(() => {
   align-items: center;
 }
 
-/* 左右两家：各占半屏的正中（也就是屏宽的 25% 与 75%），
-   纵向压在座位上方那一带。座位下移到中段之后，牌带跟着提到 24%：
-   再低就压到头像与名字上，牌从人头顶飞出去也不像「打出来」的。 */
+/* 左右两家：牌落在自己座位内侧那块空地上——也就是「人往桌心看」的方向。
+   不再横在屏幕 25%/75% 的上方：那样四家的牌全挤在上半屏，
+   座位反而孤零零挂在下面。宽度收到 34% 并往中间让 14%，
+   是为了给座位卡（含读秒圆）留出左边那一截。 */
 .dt__play--left {
-  top: 24%;
-  left: 2%;
-  width: 46%;
+  top: 34%;
+  left: 14%;
+  width: 34%;
   justify-content: center;
 }
 
 .dt__play--right {
-  top: 24%;
-  right: 2%;
-  width: 46%;
+  top: 34%;
+  right: 14%;
+  width: 34%;
   justify-content: center;
 }
 
@@ -1611,23 +1634,14 @@ onBeforeUnmount(() => {
   transform: translateX(-50%);
 }
 
-/* 自己出的牌跟着 .dt__mid 走，不再单独定位。 */
+/* 自己出的牌：落在桌心偏下，给中间那行状态文字让出位置。
+   再往上就压到状态文字，再往下就贴到手牌上沿。 */
 .dt__play--me {
-  position: static;
-  justify-content: center;
-}
-
-/* 自己出的牌 + 状态文字：落在桌心偏下，也就是「提示 / 不要 / 出牌」
-   上面那块空地。按钮那一排在手牌区里，两者不会互相压到。 */
-.dt__mid {
   position: absolute;
-  top: 46%;
+  top: 58%;
   left: 50%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
   transform: translateX(-50%);
+  justify-content: center;
 }
 
 .dt__played {
@@ -1665,13 +1679,21 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 
+/* 状态文字钉在桌面正中：这是全局唯一的「现在等谁」，
+   放在中间不用在屏幕上找。自己出的牌压在它下面（见 .dt__play--me），
+   左右两家的牌带在上方 24%，三者不重叠。 */
 .dt__status {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 50%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
   text-align: center;
+  transform: translate(-50%, -50%);
 }
 
 .dt__tip {
@@ -1700,12 +1722,94 @@ onBeforeUnmount(() => {
   flex: none;
   flex-direction: column;
   gap: 2px;
-  padding: 0 16px calc(10px + env(safe-area-inset-bottom, 0px));
+  /* 底部留 6px：手牌贴着屏幕底边会被系统手势条压住，
+     但又不能像原来那样留 10px——那一截空出来能多露出一点牌面。 */
+  padding: 0 16px calc(6px + env(safe-area-inset-bottom, 0px));
 }
 
 /* 观战：没有座位也没有手牌，按钮自己占一行，贴底。 */
 .dt__mine.is-watch {
   padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+/* 等待阶段的分享条：照台球大厅那条做——桌布绿的一整条，
+   而不是又一颗和「邀请」长得一样的按钮。宽度收在 560：
+   牌桌上横着铺满整屏会像一条横幅广告。 */
+.dt__share {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(560px, 100%);
+  margin: 0 auto 6px;
+  padding: 9px 12px;
+  text-align: left;
+  color: #f2f8f4;
+  background: linear-gradient(135deg, #0f6242 0%, #0b4f36 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 8px rgba(6, 42, 29, 0.18);
+  cursor: pointer;
+  transition:
+    transform 0.15s,
+    box-shadow 0.15s;
+}
+
+.dt__share:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 4px 12px rgba(6, 42, 29, 0.24);
+}
+
+.dt__share:active {
+  transform: translateY(0);
+}
+
+/* 牌背方块：白底 + 一枚黑桃，和大厅那条同一个记号。 */
+.dt__share-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  font-size: 17px;
+  color: #b3222b;
+  background: #fffdf5;
+  border-radius: 5px;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.12),
+    0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.dt__share-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dt__share-text strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dt__share-text span {
+  font-size: 12px;
+  color: rgba(242, 248, 244, 0.72);
+}
+
+.dt__share-go {
+  flex: none;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0b4f36;
+  background: #f2f8f4;
+  border-radius: 999px;
 }
 
 /* 自己的头像钉在操作行最左边，也就是屏幕左下角，比对手小一圈。
@@ -1727,7 +1831,9 @@ onBeforeUnmount(() => {
   /* 高度由脚本按牌宽算（见 handBoxHeight），这里只留一个兜底值：
      首帧还没量到宽度时用它顶住，免得手牌把按钮顶上去。 */
   height: 156px;
-  padding-bottom: 2px;
+  /* 不再额外留白：底部那块由 .dt__mine 统一收（4px），
+     两处各留一点的话手牌会离屏幕底边空出一条明显的缝。 */
+  padding-bottom: 0;
   /* 手牌区必须有这行：不然手机上横向滑选会先把页面滚起来。 */
   touch-action: none;
 }
@@ -1758,6 +1864,27 @@ onBeforeUnmount(() => {
   gap: 12px;
   min-height: 54px;
   padding: 2px 8px;
+}
+
+/* 按钮组：读秒以它为锚（见 .dt__clock）。
+   它自己仍然是居中的那一坨，绝对定位的读秒不参与排布，
+   所以按钮永远不会因为多了个读秒而偏离屏幕中心。 */
+.dt__btns {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+/* 自己的读秒：贴在最后一颗按钮右边 20px。
+   按钮个数按阶段变（叫分四个、出牌三个），所以锚点必须是按钮组本身，
+   不能按「屏幕中心 + 固定偏移」算——那样叫分那一排就会压上去。 */
+.dt__clock {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 20px);
+  transform: translateY(-50%);
 }
 
 /* 右下角：倍数在左、聊天在右。倍数从顶栏挪下来之后，
@@ -2270,10 +2397,25 @@ onBeforeUnmount(() => {
     font-size: 12px;
   }
 
-  /* 左右两家的牌带基础样式就是 24%，这里不用再提一次。 */
-  .dt__mid {
-    top: 52%;
+  /* 横屏的桌面只有一百多像素高：左右两家的牌带还回到「半屏正中、
+     贴到 24%」的老位置，否则会撞上自己出的那手。 */
+  .dt__play--left,
+  .dt__play--right {
+    top: 24%;
+    left: 2%;
+    right: 2%;
+    width: 46%;
+  }
+
+  /* 状态文字提到 26%：横屏没有「牌在下、字居中」的余量，
+     字放中间会被左右两条牌带夹住。 */
+  .dt__status {
+    top: 26%;
     gap: 3px;
+  }
+
+  .dt__play--me {
+    top: 58%;
   }
 
   /* 四人局对家那手与自己这手都在正中：一上一下错开。
@@ -2299,7 +2441,8 @@ onBeforeUnmount(() => {
     top: 36%;
   }
 
-  .dt__arena.is-quad .dt__mid {
+  /* 四人局对家那手压在 36%，自己这手还是 58%，两者错开一条牌带。 */
+  .dt__arena.is-quad .dt__play--me {
     top: 58%;
   }
 
@@ -2411,13 +2554,29 @@ onBeforeUnmount(() => {
     right: 2px;
   }
 
+  /* 窄屏的桌面更矮，两条牌带再往上收一点，别贴到自己的牌上。
+     左右边距沿用基础样式的 14%，那点空间正好够座位卡。 */
   .dt__play--left,
   .dt__play--right {
-    top: 26%;
+    top: 28%;
   }
 
-  .dt__mid {
+  /* 窄屏上按钮左右已经没有空位放读秒：挪到按钮行的正上方，
+     居中对齐。不挡按钮，也不占两侧。 */
+  .dt__clock {
+    top: auto;
+    bottom: 100%;
+    left: 50%;
+    margin-bottom: 4px;
+    transform: translateX(-50%);
+  }
+
+  .dt__status {
     top: 48%;
+  }
+
+  .dt__play--me {
+    top: 60%;
   }
 
   .dt__hand {

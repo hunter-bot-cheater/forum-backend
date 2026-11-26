@@ -6,7 +6,6 @@
         <button class="pl__tool" type="button" @click="toggleJoin">
           {{ joinOpen ? '收起' : '输入房号' }}
         </button>
-        <router-link class="pl__tool" to="/pool/records">我的战绩</router-link>
       </div>
     </header>
 

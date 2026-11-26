@@ -129,11 +129,11 @@ const routes: RouteRecordRaw[] = [
         redirect: '/pool',
       },
       {
-        // 战绩页。数据全在库里，所以它也能单独刷新与从分享链接直接打开。
+        // 战绩页已经下线（2026-11-26）：一局打完就过去了，没人回头翻历史。
+        // 留成重定向而不是删干净，是为了旧链接、旧推送不落到 404 上——
+        // 回放页的「返回」也是打到这条路径上的。
         path: 'pool/records',
-        name: 'PoolRecords',
-        component: () => import('@/views/pool/records.vue'),
-        meta: { title: '我的战绩' },
+        redirect: '/pool',
       },
       {
         // 斗地主大厅：开一桌或按房号进桌。
