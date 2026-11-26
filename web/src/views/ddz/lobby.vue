@@ -28,6 +28,17 @@
       </button>
     </form>
 
+    <!-- 等待对方接受邀请。位置与台球大厅一致（输房号之下、牌桌卡之上）：
+         发出邀请后最想知道的是「他到底看没看到」，而牌桌卡一直在那儿，
+         早两秒晚两秒没关系。 -->
+    <section v-if="outgoing" class="dl__waiting">
+      <span class="dl__waiting-label">已邀请 {{ outgoing.name }}，等对方接受</span>
+      <div class="dl__waiting-side">
+        <span class="dl__waiting-tip">{{ waitLeft }} 秒后失效</span>
+        <button class="dl__cancel" type="button" @click="onCancelInvite">取消邀请</button>
+      </div>
+    </section>
+
     <!-- 两栏骨架与台球大厅一致：自己的牌桌在左，在线名单在右。
          换页时标题、按钮、卡片的位置都不动，只是内容换了一套。 -->
     <div class="dl__body">
@@ -77,7 +88,7 @@
                 <strong>把这张牌桌发给朋友</strong>
                 <span>发到群里，谁先点开谁上桌</span>
               </span>
-              <span class="dl__share-go">{{ shared ? '已发出' : '发链接' }}</span>
+              <span class="dl__share-go">{{ mobileClient ? '发链接' : '复制链接' }}</span>
             </button>
 
             <div class="dl__seats">
@@ -161,7 +172,7 @@
                 {{ initials(person.nickname) }}
               </el-avatar>
               <span class="dl__name">{{ person.nickname || '有人' }}</span>
-              <!-- 已经邀请过的人按钮变成「已邀请」并禁用：
+              <!-- 已经邀请过的人按钮变「已发送」并禁用，与台球大厅一致：
                    这条邀请在服务端挂一分钟，连点只会拿到 409 和一句看不懂的说明。 -->
               <button
                 class="dl__invite"
@@ -171,7 +182,7 @@
               >
                 {{
                   sentIds.includes(person.user_id)
-                    ? '已邀请'
+                    ? '已发送'
                     : inviting === person.user_id
                       ? '发送中…'
                       : '邀请'
@@ -205,6 +216,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DdzInviteSheet from '@/components/ddz/DdzInviteSheet.vue'
 import {
+  cancelDdzInvite,
   createDdzInvite,
   createDdzTable,
   getMyDdzTable,
@@ -243,7 +255,6 @@ const creating = ref(false)
 const joining = ref(false)
 const leaving = ref(false)
 const copiedCode = ref(false)
-const shared = ref(false)
 const inviteOpen = ref(false)
 
 // table 是「我此刻坐着的那张桌」。null 表示没坐，卡片显示开桌表单。
@@ -256,9 +267,30 @@ const onlineError = ref('')
 const inviting = ref(0)
 const sentIds = ref<number[]>([])
 
+// outgoing 是我发出、还在等对方回应的那条邀请。
+//
+// 名单里那一行只能说「已发送」：它既说不出对方看没看到，也不能撤回。
+// 台球大厅为这件事在页面上单开了一条等待条，这里照做，位置也一样。
+interface DdzOutgoing {
+  inviteId: string
+  userID: number
+  name: string
+  expiresAt: number
+}
+
+const outgoing = ref<DdzOutgoing | null>(null)
+// waitLeft 是等待条上的剩余秒数，按本地截止时刻每秒重算。
+const waitLeft = ref(0)
+
+// 服务端的一条邀请只活 60 秒。本页的「已发送」也要跟着到期：
+// 对方拒绝、或者邀请过期之后，这一行否则永远点不动，只能刷新页面。
+const INVITE_TTL_MS = 60 * 1000
+const sentTimers = new Map<number, ReturnType<typeof setTimeout>>()
+
 let roomTimer: ReturnType<typeof setInterval> | null = null
 let listTimer: ReturnType<typeof setInterval> | null = null
 let copyTimer: ReturnType<typeof setTimeout> | null = null
+let waitTimer: ReturnType<typeof setInterval> | null = null
 
 // shareCode 是分享链接 /ddz/join/123456 里的房号。挂载那一刻直接进桌。
 const shareCode = computed(() => {
@@ -324,30 +356,69 @@ async function copyCode() {
   }
 }
 
-// onShare 把邀请链接发出去。手机上走系统分享面板，桌面上复制链接。
+// shareLink 是发给别人的那条地址。origin 取当前页面的，不走配置：
+// 本地是 5173、线上是域名，两边都能直接点开。
+const shareLink = computed(() => {
+  if (!table.value) {
+    return ''
+  }
+  return window.location.origin + '/ddz/join/' + table.value.code
+})
+
+// shareIntro 是随链接一起发出去的那句话。
 //
-// 链接落到 /ddz/join/:code，点开的人自动进桌；先到先得，
-// 满员之后点开的只能观战——所以分享条只在还有空位时出现。
+// 链接本身只有一串房号，落到群里看不出是什么东西；带上「斗地主」和
+// 「先到先得」的说明，收链接的人才知道点开是去坐下，也才明白为什么慢一步就进不去。
+const SHARE_INTRO = '🃏 我在打斗地主，点开这条链接就能坐进我的牌桌（先到先得）：'
+
+// mobileClient 在挂载时算一次：UA 与触点数不会在会话中途变。
+const mobileClient = isMobileClient()
+
+// onShare 把「点开就能坐进来」的链接发出去，规则与台球大厅完全一致。
+//
+// 手机走系统分享面板（微信、QQ 直接可选），桌面复制到剪贴板后弹一句提示。
+// 连说明一起复制：只给一条网址，粘到群里就是一串光秃秃的字符。
 async function onShare() {
-  const current = table.value
-  if (!current) {
+  const link = shareLink.value
+  if (!link) {
     return
   }
-  const link = window.location.origin + '/ddz/join/' + current.code
-  if (isMobileClient() && typeof navigator.share === 'function') {
+  const text = SHARE_INTRO + '\n' + link
+
+  if (mobileClient && typeof navigator.share === 'function') {
     try {
-      await navigator.share({ title: '斗地主', text: '来打一局斗地主，房号 ' + current.code, url: link })
-      shared.value = true
+      await navigator.share({ title: '🃏 斗地主邀请', text: SHARE_INTRO, url: link })
       return
-    } catch {
-      // 用户取消分享也走这里，退回复制，不弹任何提示。
+    } catch (error) {
+      // 用户自己关掉分享面板不算失败，也不该顺手复制一次：
+      // 他可能只是不想发出去。其它错误（浏览器不给权限）继续往下走剪贴板。
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return
+      }
     }
   }
+
   try {
-    await navigator.clipboard.writeText(link)
-    shared.value = true
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('链接已复制，粘贴给对方就行')
+    return
   } catch {
-    ElMessage.info('复制失败，房号 ' + current.code + ' 可以直接报给对方')
+    // clipboard API 要 https + 权限，老版本浏览器和 WebView 里会直接拒绝，
+    // 这种时候还有一条老路：临时塞进 textarea 交给 execCommand。
+  }
+  if (copyByExecCommand(text)) {
+    ElMessage.success('链接已复制，粘贴给对方就行')
+    return
+  }
+
+  // 两条路都不通，就把链接原样摆出来让人手动选中，
+  // 比只报一句「复制失败」有用。
+  try {
+    await ElMessageBox.alert(link, '复制失败，手动选中这条链接发给对方', {
+      confirmButtonText: '知道了',
+    })
+  } catch {
+    // 直接关掉弹窗，不是异常。
   }
 }
 
@@ -359,6 +430,30 @@ function isMobileClient(): boolean {
     return true
   }
   return /Macintosh/.test(ua) && navigator.maxTouchPoints > 1
+}
+
+// copyByExecCommand 用老的 execCommand 路径写剪贴板，返回是否成功。
+//
+// 只在 clipboard API 被拒时兜底：textarea 得先挂进文档、选中，
+// copy 才会作用到它身上；透明 + 固定定位是为了不让页面跟着跳一下。
+function copyByExecCommand(text: string): boolean {
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.top = '0'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    // 浏览器已经没有这个命令了（jsdom、部分新内核），当成失败。
+    ok = false
+  }
+  document.body.removeChild(area)
+  return ok
 }
 
 async function onCreate() {
@@ -431,37 +526,118 @@ async function onLeave() {
 }
 
 // onInvite 邀请一个在线的人。邀请必须指向一张具体的桌：
-// 还没开桌就先开一张（用的是当前选的人数），开完直接进桌等人。
+// 还没开桌就先开一张（用的是当前选的人数）。
+//
+// 开完不跳走：与台球大厅一致，人留在这一页看等待条和座位卡，
+// 对方一接受就能从卡上看见他坐进来；想进桌再点「进入牌桌」。
 async function onInvite(person: DdzOnlineUser) {
   if (inviting.value !== 0 || sentIds.value.includes(person.user_id)) {
     return
   }
   inviting.value = person.user_id
   try {
-    // fresh 表示这张桌是为这次邀请现开的：开完就该坐过去，
-    // 已经坐在桌边的人则留在大厅，让他自己决定什么时候进桌。
-    let fresh = false
     let tableId = 0
-    let code = ''
     if (table.value) {
       tableId = table.value.table_id
-      code = table.value.code
     } else {
       const created = await createDdzTable(seats.value)
       tableId = created.table_id
-      code = created.code
-      fresh = true
+      // 桌子刚开出来，卡片还画着「开一张牌桌」。先刷新一次，
+      // 否则等待条已经出现，下面却还是开桌表单，看着像邀请发到别处去了。
+      await refreshTable()
     }
 
-    await createDdzInvite(person.user_id, tableId)
-    sentIds.value = [...sentIds.value, person.user_id]
-    if (fresh) {
-      goTable(tableId, code)
-    }
+    const invite = await createDdzInvite(person.user_id, tableId)
+    rememberInvite(person, invite.invite_id)
   } catch {
     // 对方已经不在线、或者我有一条待接受的邀请，拦截器会给中文说明。
   } finally {
     inviting.value = 0
+  }
+}
+
+// rememberInvite 记下刚发出的那条邀请：名单里那一行变「已发送」，
+// 页面上出现等待条，两者都按服务端的 60 秒有效期自己到期。
+//
+// 服务端限制一个人同时只有一条待回应的邀请，本地也只留一条：
+// 旧的先收掉，否则等待条会一直显示上一个被邀请人。
+function rememberInvite(person: DdzOnlineUser, inviteID: string) {
+  if (outgoing.value) {
+    releaseSent(outgoing.value.userID)
+  }
+  outgoing.value = {
+    inviteId: inviteID,
+    userID: person.user_id,
+    name: person.nickname || '对方',
+    expiresAt: Date.now() + INVITE_TTL_MS,
+  }
+  waitLeft.value = Math.ceil(INVITE_TTL_MS / 1000)
+  markSent(person.user_id)
+}
+
+// markSent 把一个人标成「已发送」，并按邀请的有效期自动解禁。
+//
+// 60 秒后服务端那条邀请已失效（接受/拒绝/过期），这里必须放行，
+// 否则对方拒绝之后发起人只能刷新页面才能再邀请一次。
+function markSent(userID: number) {
+  sentIds.value = [...sentIds.value, userID]
+  const timer = setTimeout(() => releaseSent(userID), INVITE_TTL_MS)
+  sentTimers.set(userID, timer)
+}
+
+// releaseSent 解除一行「已发送」并清掉它的定时器。
+function releaseSent(userID: number) {
+  sentIds.value = sentIds.value.filter((id) => id !== userID)
+  const timer = sentTimers.get(userID)
+  if (timer) {
+    clearTimeout(timer)
+    sentTimers.delete(userID)
+  }
+}
+
+// tickOutgoing 每秒给等待条续一次倒计时。
+//
+// 到点就当作对方没回应：本地收起这一条，并按有效期解禁名单里那一行。
+// 服务端此时已经把邀请标成 expired，不必再发撤回。
+function tickOutgoing() {
+  const current = outgoing.value
+  if (!current) {
+    waitLeft.value = 0
+    return
+  }
+  const left = Math.max(0, Math.ceil((current.expiresAt - Date.now()) / 1000))
+  waitLeft.value = left
+  if (left === 0) {
+    clearOutgoing(current.userID)
+  }
+}
+
+// clearOutgoing 收起等待条并放行名单里那一行。
+//
+// userID 用来防串号：旧邀请到期时不能把新发出的那条一起清掉。
+function clearOutgoing(userID: number) {
+  if (outgoing.value && outgoing.value.userID === userID) {
+    outgoing.value = null
+    waitLeft.value = 0
+  }
+  releaseSent(userID)
+}
+
+// onCancelInvite 撤回等待中的邀请。
+//
+// 先清本地再通知服务端：请求慢的时候卡片要立刻有反应，
+// 反过来的话用户会以为没点上（与台球大厅同一套顺序）。
+// 失败咽掉：最坏情况是服务端那条多活几十秒，本地已经收起来了。
+async function onCancelInvite() {
+  const current = outgoing.value
+  if (!current) {
+    return
+  }
+  clearOutgoing(current.userID)
+  try {
+    await cancelDdzInvite(current.inviteId)
+  } catch {
+    // 已被接受、已过期、网络抖动都在这里咽掉。
   }
 }
 
@@ -524,6 +700,21 @@ async function refreshTable() {
     table.value = await getMyDdzTable()
   } catch {
     // 忽略：下一次轮询再补。
+    return
+  }
+
+  // 对方接受邀请后，服务端不会给大厅推消息（大厅没有 WS），
+  // 但座位卡每 3 秒拉一次：人已经坐在我桌上，等待条就该收掉，
+  // 不必等满 60 秒。台球那边是 WS 推送负责这件事。
+  const current = outgoing.value
+  if (current === null || table.value === null) {
+    return
+  }
+  for (const player of table.value.players) {
+    if (player.user_id === current.userID) {
+      clearOutgoing(current.userID)
+      return
+    }
   }
 }
 
@@ -542,11 +733,26 @@ async function refreshLists() {
   }
 }
 
+// refreshOnFocus 在页面重新可见、或窗口重新拿到焦点时立刻刷一次名单。
+//
+// 在线与对局是 8 秒一轮询。切到另一个窗口用别的号登录，再切回来时
+// 看到的还是离开前那份名单，会一直写着「暂无其他人在线」直到下一轮；
+// 这两下是用户最想要「已经有人了」的时刻，不能等。
+function refreshOnFocus() {
+  if (document.visibilityState !== 'visible') {
+    return
+  }
+  void refreshLists()
+}
+
 onMounted(() => {
   void refreshTable()
   void refreshLists()
   roomTimer = setInterval(() => void refreshTable(), ROOM_POLL_MS)
   listTimer = setInterval(() => void refreshLists(), LIST_POLL_MS)
+  waitTimer = setInterval(tickOutgoing, 1000)
+  document.addEventListener('visibilitychange', refreshOnFocus)
+  window.addEventListener('focus', refreshOnFocus)
 
   // 分享链接落在大厅上：自动填房号并进桌。
   if (shareCode.value) {
@@ -557,6 +763,12 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', refreshOnFocus)
+  window.removeEventListener('focus', refreshOnFocus)
+  for (const timer of sentTimers.values()) {
+    clearTimeout(timer)
+  }
+  sentTimers.clear()
   if (roomTimer) {
     clearInterval(roomTimer)
     roomTimer = null
@@ -564,6 +776,10 @@ onBeforeUnmount(() => {
   if (listTimer) {
     clearInterval(listTimer)
     listTimer = null
+  }
+  if (waitTimer) {
+    clearInterval(waitTimer)
+    waitTimer = null
   }
   if (copyTimer) {
     clearTimeout(copyTimer)
@@ -799,6 +1015,46 @@ onBeforeUnmount(() => {
 .dl__mode-desc {
   font-size: 12px;
   color: var(--fs-text-3);
+}
+
+/* ── 等待邀请被接受 ──
+   数值与台球大厅的 .pl__waiting 逐项相同：同一个位置、同一块浅色底，
+   换游戏时这一条出现/消失都不会让下面的卡片跳位。 */
+.dl__waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: var(--fs-primary-weak);
+  border-radius: var(--fs-radius);
+}
+
+.dl__waiting-label {
+  font-size: 13px;
+  color: var(--fs-text-2);
+}
+
+.dl__waiting-side {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dl__waiting-tip {
+  font-size: 12px;
+  color: var(--fs-text-3);
+}
+
+.dl__cancel {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--fs-text-2);
+  background: var(--fs-surface);
+  border: 1px solid var(--fs-line);
+  border-radius: var(--fs-radius-sm);
+  cursor: pointer;
 }
 
 /* 分享条：一整块桌呢绿的台面，与台球大厅那条同款。
