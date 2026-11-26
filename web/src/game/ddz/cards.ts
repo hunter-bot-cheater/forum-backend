@@ -186,40 +186,6 @@ export function seatSlots(you: number, seats: number): { left: number; top: numb
   return { left, top, right }
 }
 
-// backStack 算「对手还剩多少张」那一叠牌背的排布。
-//
-// 张数要能一眼看出来：牌多的时候叠得只露一条边（看着就是厚厚一把），
-// 牌少的时候慢慢摊开，最后几张一张一张数得清。
-// 返回的 step 是相邻两张的间距，width 是整叠的宽度。
-//
-// 上限 maxWidth 是硬约束：一叠牌背不能把座位撑成一长条，
-// 座位一宽，旁边那排手牌就没地方了。
-export function backStack(
-  count: number,
-  cardWidth: number = 20,
-  maxWidth: number = 96,
-): { step: number; width: number } {
-  if (count <= 0) {
-    return { step: cardWidth, width: 0 }
-  }
-  if (count === 1) {
-    return { step: cardWidth, width: cardWidth }
-  }
-  // 4 张以内完全不叠；之后每多一张少露 8%，最紧留到五分之一。
-  let want = cardWidth
-  if (count > 4) {
-    want = Math.max(cardWidth * 0.2, cardWidth * (1 - (count - 4) * 0.08))
-  }
-  // 再按宽度上限收一次。16 张之后基本都卡在这个上限上。
-  const fit = (maxWidth - cardWidth) / (count - 1)
-  const step = Math.max(2, Math.min(want, fit))
-  // 保留一位小数：十几张叠起来，整数化会累计出几像素的偏差。
-  return {
-    step: Math.round(step * 10) / 10,
-    width: Math.round((cardWidth + (count - 1) * step) * 10) / 10,
-  }
-}
-
 // handLayout 算手牌该多宽、每张往左压多少。
 //
 // 20 张牌在手机上必须叠得很紧：固定宽度要么溢出屏幕，要么整排被压成一条缝。

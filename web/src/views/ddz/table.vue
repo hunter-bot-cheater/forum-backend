@@ -1,5 +1,7 @@
 <template>
-  <div class="dt">
+  <!-- 牌桌禁用浏览器右键菜单：这里没有一处需要「另存为 / 检查 / 重新加载」，
+       出牌时手一抖弹出来只会挡住桌面。 -->
+  <div class="dt" @contextmenu.prevent>
     <!-- 顶栏：返回与退出、房号、底牌、倍数。
          底牌放在顶栏而不是桌面上：桌子中间要留给「谁出了什么」，
          三张牌长期挂在那里会一直挡着出牌区。 -->
@@ -33,7 +35,6 @@
       </div>
 
       <div class="dt__right">
-        <span v-if="multiplier > 1" class="dt__mult">×{{ multiplier }}</span>
         <!-- 全屏只在真支持的时候出现：iOS Safari 没有 requestFullscreen，
              给它一个点了没反应的按钮等于骗人（竖屏遮罩里另有一条说明）。 -->
         <button v-if="canFullscreen" class="dt__chatbtn" type="button" @click="toggleFullscreen">
@@ -44,17 +45,16 @@
         <button class="dt__chatbtn" type="button" @click="toggleSound">
           {{ soundOn ? '声音开' : '声音关' }}
         </button>
-        <button class="dt__exit" type="button" @click="leave">退出</button>
       </div>
     </header>
 
     <!-- 连接状态：只在真的有问题时出现，正常时不占位置。 -->
     <div v-if="connTip" class="dt__conn">{{ connTip }}</div>
 
-    <!-- 桌面：三个方向各一个座位，中间一条横带放各家的出牌。
-         出牌一律往桌心靠：左右两家贴着中间那列，自己的那手牌叠在状态文字
-         上面、位于桌面中心，不再单独占一行压到下面的按钮上。
-         四人的时候中间多一个对家，他的出牌挂在自己座位下方。 -->
+    <!-- 桌面：三家座位贴着左右上三个角，各家出的牌落在自己与桌心之间。
+         位置全用绝对定位给百分比，而不是网格：出牌区要落在「座位里侧、
+         比座位低一点」那块空地上，用网格切的话会被行高推来推去，
+         一换人数（三人/四人）就跑到别处。 -->
     <main class="dt__arena" :class="{ 'is-quad': topSeat >= 0 }">
       <div class="dt__cell dt__cell--left">
         <DdzSeat
@@ -97,7 +97,8 @@
         />
       </div>
 
-      <div class="dt__play dt__play--left">
+      <!-- 左右两家的出牌：各占半屏正中，落在座位里侧那块空地上。 -->
+      <div v-if="leftSeat >= 0" class="dt__play dt__play--left">
         <span v-if="passed.includes(leftSeat) && !playedOf(leftSeat).length" class="dt__pass">不要</span>
         <div v-else class="dt__played">
           <DdzCard
@@ -110,25 +111,35 @@
         </div>
       </div>
 
-      <!-- 中间这一列：从上到下是「对家出的牌、自己出的牌、一行状态」。
-           全挤在一列里是有意的——出牌就该落在桌心，而这一列是唯一
-           高度被网格约束住的地方，牌再多也只会往上溢，压不到下面那排按钮。 -->
-      <div class="dt__mid">
-        <div v-if="topSeat >= 0" class="dt__play dt__play--top">
-          <span v-if="passed.includes(topSeat) && !playedOf(topSeat).length" class="dt__pass">
-            不要
-          </span>
-          <div v-else class="dt__played">
-            <DdzCard
-              v-for="(card, i) in playedOf(topSeat)"
-              :key="i"
-              :card="card"
-              size="xs"
-              :style="{ zIndex: i }"
-            />
-          </div>
+      <div class="dt__play dt__play--right">
+        <span v-if="passed.includes(rightSeat) && !playedOf(rightSeat).length" class="dt__pass">不要</span>
+        <div v-else class="dt__played">
+          <DdzCard
+            v-for="(card, i) in playedOf(rightSeat)"
+            :key="i"
+            :card="card"
+            size="sm"
+            :style="{ zIndex: i }"
+          />
         </div>
+      </div>
 
+      <!-- 四人的对家：他出的牌挂在正中偏上，不与左右两家挤在同一条线上。 -->
+      <div v-if="topSeat >= 0" class="dt__play dt__play--top">
+        <span v-if="passed.includes(topSeat) && !playedOf(topSeat).length" class="dt__pass">不要</span>
+        <div v-else class="dt__played">
+          <DdzCard
+            v-for="(card, i) in playedOf(topSeat)"
+            :key="i"
+            :card="card"
+            size="xs"
+            :style="{ zIndex: i }"
+          />
+        </div>
+      </div>
+
+      <!-- 自己出的牌 + 一行状态，落在桌心偏下那块空地（也就是按钮上方）。 -->
+      <div class="dt__mid">
         <div class="dt__play dt__play--me">
           <span v-if="passed.includes(me) && !playedOf(me).length" class="dt__pass">不要</span>
           <div v-else class="dt__played">
@@ -149,43 +160,28 @@
           </Transition>
         </div>
       </div>
-
-      <div class="dt__play dt__play--right">
-        <span v-if="passed.includes(rightSeat) && !playedOf(rightSeat).length" class="dt__pass">不要</span>
-        <div v-else class="dt__played">
-          <DdzCard
-            v-for="(card, i) in playedOf(rightSeat)"
-            :key="i"
-            :card="card"
-            size="sm"
-            :style="{ zIndex: i }"
-          />
-        </div>
-      </div>
     </main>
 
-    <!-- 自己这一块：座位在左上、按钮在右上，手牌独占一整行。
-         手牌必须占满整行：只占按钮下面那半截的话，它会偏到屏幕右侧，
-         牌一少整排就孤零零地吊在中间偏右。整行居中之后，
-         座位与按钮在它上面一排，像腾讯那套版面。
-         观战者没有座位与手牌，这一块只剩一行按钮。 -->
+    <!-- 自己这一块：操作行在上、手牌独占一行在下。
+         自己的头像钉在操作行最左边（屏幕左下角），不占按钮的位置——
+         占一列的话按钮会跟着往右偏，永远差半个头像的宽度居中不了。 -->
     <section class="dt__mine" :class="{ 'is-watch': me < 0 }">
-      <div v-if="me >= 0" class="dt__mine-seat">
-        <DdzSeat
-          :player="seatAt(me)"
-          :seat="me"
-          :active="activeSeat === me"
-          :remain-ms="activeSeat === me ? remainMs : 0"
-          :total-ms="turnTotal"
-          is-me
-          :note="noteOf(me)"
-          :bubble="bubbles[me] || ''"
-        />
-      </div>
-
-      <!-- 操作区。按阶段换一套按钮，不把两套都渲染出来再藏起来：
-           藏起来的那套仍然能被 Tab 键和读屏软件碰到。 -->
       <footer class="dt__actions">
+        <div v-if="me >= 0" class="dt__mine-seat">
+          <DdzSeat
+            :player="seatAt(me)"
+            :seat="me"
+            :active="activeSeat === me"
+            :remain-ms="activeSeat === me ? remainMs : 0"
+            :total-ms="turnTotal"
+            is-me
+            :note="noteOf(me)"
+            :bubble="bubbles[me] || ''"
+          />
+        </div>
+
+        <!-- 操作区。按阶段换一套按钮，不把两套都渲染出来再藏起来：
+             藏起来的那套仍然能被 Tab 键和读屏软件碰到。 -->
         <template v-if="!canAct">
           <span class="dt__wait">{{ hintLine }}</span>
         </template>
@@ -219,13 +215,15 @@
           </button>
         </template>
 
-        <template v-else-if="phase === 'playing'">
-          <button class="dt__btn" type="button" :disabled="!myTurn" @click="onHint">提示</button>
+        <!-- 只在轮到自己出牌时出现：不是自己的回合，这三个按钮一个也点不动，
+             摆着只会让人以为界面卡住了。 -->
+        <template v-else-if="phase === 'playing' && myTurn">
+          <button class="dt__btn" type="button" @click="onHint">提示</button>
           <button class="dt__btn" type="button" :disabled="!canPass" @click="onPass">不要</button>
           <button
             class="dt__btn dt__btn--primary"
             type="button"
-            :disabled="!myTurn || selected.length === 0"
+            :disabled="selected.length === 0"
             @click="onPlay"
           >
             出牌
@@ -237,28 +235,32 @@
           <button class="dt__btn" type="button" @click="leave">离开</button>
         </template>
 
-        <template v-else>
-          <button class="dt__btn" type="button" @click="leave">离开</button>
-        </template>
-
-        <!-- 聊天入口：钉在这一排的最右边，也就是屏幕右下角。
-             为什么不放顶栏：那两个字在窄屏上要跟房号、底牌抢位置，
-             而「想说话」这个念头总是发生在看牌的时候，手不用往上跑。 -->
-        <button
-          v-if="me >= 0"
-          ref="chatFabEl"
-          class="dt__chatfab"
-          type="button"
-          :aria-label="chatOpen ? '收起聊天' : '打开聊天'"
-          :aria-expanded="chatOpen"
-          @click="chatOpen = !chatOpen"
-        >
-          <span class="dt__chatfab-icon" aria-hidden="true">💬</span>
-          <span class="dt__chatfab-text">聊</span>
-        </button>
+        <!-- 右下角：倍数在左、聊天在右，与牌桌上的习惯一致。
+             倍数从顶栏挪下来之后，顶栏只剩房号与底牌，窄屏也不挤。 -->
+        <div v-if="me >= 0" class="dt__hud">
+          <span class="dt__mult">倍 <b>×{{ multiplier }}</b></span>
+          <button
+            ref="chatFabEl"
+            class="dt__chatfab"
+            type="button"
+            :aria-label="chatOpen ? '收起聊天' : '打开聊天'"
+            :aria-expanded="chatOpen"
+            @click="chatOpen = !chatOpen"
+          >
+            <span class="dt__chatfab-icon" aria-hidden="true">💬</span>
+            <span class="dt__chatfab-text">聊天</span>
+          </button>
+        </div>
       </footer>
 
-      <div v-if="me >= 0" ref="handEl" class="dt__hand" @pointerdown="onHandDown" @pointermove="onHandMove">
+      <div
+        v-if="me >= 0"
+        ref="handEl"
+        class="dt__hand"
+        :style="{ height: handBoxHeight + 'px' }"
+        @pointerdown="onHandDown"
+        @pointermove="onHandMove"
+      >
         <div
           v-for="(card, i) in hand"
           :key="i"
@@ -288,6 +290,7 @@
             :key="emoji"
             class="dt__chat-emoji"
             type="button"
+            :disabled="chatLeft > 0"
             :aria-label="'发送表情 ' + emoji"
             @click="sendEmoji(emoji)"
           >
@@ -301,6 +304,7 @@
             :key="phrase"
             class="dt__chat-quickbtn"
             type="button"
+            :disabled="chatLeft > 0"
             @click="sendChat(phrase)"
           >
             {{ phrase }}
@@ -309,7 +313,15 @@
 
         <form class="dt__chat-form" @submit.prevent="sendChat(chatText)">
           <input v-model="chatText" class="dt__chat-input" maxlength="120" placeholder="说点什么…" />
-          <button class="dt__btn dt__btn--small" type="submit" :disabled="!chatText.trim()">发送</button>
+          <!-- 发出去之后锁两秒：按钮上直接把剩余秒数写出来，
+               比「点不动」更能说明为什么要等。 -->
+          <button
+            class="dt__btn dt__btn--small"
+            type="submit"
+            :disabled="chatLeft > 0 || !chatText.trim()"
+          >
+            {{ chatLeft > 0 ? chatLeft + '秒' : '发送' }}
+          </button>
         </form>
       </div>
     </Transition>
@@ -412,7 +424,9 @@ import DdzCard from '@/components/ddz/DdzCard.vue'
 import DdzSeat from '@/components/ddz/DdzSeat.vue'
 import DdzInviteSheet from '@/components/ddz/DdzInviteSheet.vue'
 import { leaveDdzTable } from '@/api/ddz'
-import { bidChoices, handLayout, matchIndices, passedSeats, seatSlots, selectedCards } from '@/game/ddz/cards'
+import { bidChoices, handLayout, matchIndices, passedSeats, seatSlots, selectedCards, sortHand } from '@/game/ddz/cards'
+import { CHAT_GAP_MS, chatBlocked, chatWaitSeconds } from '@/game/ddz/chat'
+import { readyTallyOf } from '@/game/ddz/seats'
 import { CLOSE_DDZ_SPECTATOR_FULL, CLOSE_DDZ_TABLE_GONE, DdzSocket } from '@/game/ddz/socket'
 import { sfx } from '@/game/audio'
 import type { DdzCard as Card, DdzDownMessage, DdzPlayer, DdzView } from '@/game/ddz/types'
@@ -475,11 +489,17 @@ const compact = ref(false)
 // 先按「每张露出 60%」算一个理想宽度，再用实际可用宽度反推每张能露出多少，
 // 实在挤不下就继续压到 10px——宁可露出一条边，也不能溢出到屏幕外。
 //
-// compact 时上限降到 58：横屏手机扣掉顶栏、按钮与手牌区只剩一百多像素高，
-// 牌高是宽度的 1.4 倍、选中还要再抬 0.32 倍（合计 1.72），88 宽的牌放不下。
-// 上限必须从 handLayout 里进，否则间距按 88 算、宽度只有 58，
+// compact 时上限降到 62：横屏手机扣掉顶栏、按钮与手牌区只剩一百多像素高，
+// 牌高是宽度的 1.4 倍，再大的牌放不下。
+// 上限必须从 handLayout 里进，否则间距按 104 算、宽度只有 62，
 // 每张只露出二十几像素，整排手牌缩成一小撮。
-const layout = computed(() => handLayout(hand.value.length, handWidth.value, compact.value ? 58 : 88))
+// 上限 104 是桌面上的手感：这一排是整局里看得最多的东西，牌要大。
+const layout = computed(() => handLayout(hand.value.length, handWidth.value, compact.value ? 62 : 104))
+
+// handBoxHeight 是手牌区的高度，跟着牌宽走（牌高 = 宽度 × 1.4）。
+// 选中抬起的那 0.32 倍不算进来：抬起来的牌溢到上面那排按钮处，
+// 那里本来就有空白，把它也算进去只会白白压扁中间的桌子。
+const handBoxHeight = computed(() => Math.round(layout.value.width * 1.4) + 12)
 
 const chatOpen = ref(false)
 const chatText = ref('')
@@ -526,7 +546,7 @@ const wantReady = ref(false)
 const phase = computed(() => view.value?.phase ?? 'waiting')
 const me = computed(() => view.value?.you ?? -1)
 const round = computed(() => view.value?.round ?? 0)
-const hand = computed<Card[]>(() => view.value?.hand ?? [])
+const hand = computed<Card[]>(() => sortHand(view.value?.hand ?? []))
 const bottomCards = computed<Card[]>(() => view.value?.bottom ?? [])
 // seats 是这一局的实际人数（含机器人）。准备阶段是 0，按房间容量画座位。
 const seats = computed(() => {
@@ -627,11 +647,13 @@ const statusText = computed(() => {
     return '正在连接牌桌…'
   }
   if (phase.value === 'waiting') {
-    const seated = current.players.filter((p) => p.user_id > 0).length
     if (me.value < 0) {
       return '观战中 · 等待开局'
     }
-    return '等待准备 ' + seated + '/' + current.capacity
+    // 分子是「已准备的人数」，不是「坐了几个人」：
+    // 刚进桌时一个都没准备，写 0/3 才对；写成 1/3 会被读成「已经有一个人准备好了」。
+    const tally = readyTallyOf(current.players, current.capacity)
+    return '等待准备 ' + tally.ready + '/' + tally.capacity
   }
   if (phase.value === 'bidding') {
     const best = bidding.value?.highest ?? 0
@@ -889,15 +911,26 @@ function onRestart() {
   socket?.restart()
 }
 
+// 牌桌上一句话连着刷会把整块桌面盖住，服务端也对聊天有频率限制，
+// 所以本地先卡两秒（见 game/ddz/chat）。
+const chatLockedUntil = ref(0)
+// chatLeft 是还要等几秒才能再发，按钮靠它置灰、顺带把秒数写出来。
+const chatLeft = computed(() => chatWaitSeconds(chatLockedUntil.value, now.value))
+
 function sendChat(text: string) {
   const trimmed = text.trim()
   if (trimmed === '') {
+    return
+  }
+  // 还在冷却里：直接不做事。按钮本身也是灰的，这里兜住回车提交那条路。
+  if (chatBlocked(chatLockedUntil.value, Date.now())) {
     return
   }
   socket?.chat(trimmed)
   // 服务端只转给别人，不回显给发送方，自己这条要在本地落一次。
   showBubble(me.value, trimmed)
   chatText.value = ''
+  chatLockedUntil.value = Date.now() + CHAT_GAP_MS
   // 发完不关面板：一句话往往连着发两三句，每次重新点开太打断。
   // 收起来交给「点面板外面」（见 closeChatOnOutside）与右下角那个按钮。
   sfx.chatOut()
@@ -1362,17 +1395,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-.dt__mult {
-  padding: 1px 9px;
-  border: 1px solid rgba(255, 214, 143, 0.45);
-  border-radius: 999px;
-  color: #ffd67a;
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.dt__chatbtn,
-.dt__exit {
+.dt__chatbtn {
   padding: 5px 14px;
   white-space: nowrap;
   border: 1px solid rgba(255, 214, 143, 0.24);
@@ -1383,8 +1406,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.dt__chatbtn:hover,
-.dt__exit:hover {
+.dt__chatbtn:hover {
   border-color: rgba(255, 214, 143, 0.6);
   color: #ffe2a8;
 }
@@ -1401,26 +1423,18 @@ onBeforeUnmount(() => {
 
 /* ===== 桌面 ===== */
 
+/* 桌面是一个定位容器，座位与出牌区都用绝对定位摆：
+   三家的牌要各自落在「自己与桌心之间」那块空地上，
+   用网格切会被行高推着走，换个屏幕尺寸就跑到别处。
+   百分比全部相对这块区域算，横竖屏都跟着缩。 */
 .dt__arena {
   position: relative;
-  display: grid;
   flex: 1;
-  /* 两行就够了：上面一排座位，下面一条横带放各家出牌。
-     出牌不再单独占一行——那一行只能挤在手牌和状态之间，
-     稍微高一点就顶到「出牌 / 不要」身上（见 .dt__mid 的说明）。 */
-  grid-template-areas:
-    'left top right'
-    'lplay mid rplay';
-  /* 中间那列窄一点：左右两家的牌因此更贴桌心（原来两栏各占三成，
-     牌明明在中间那一格里，看着还是靠边）。 */
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 4px 8px;
-  align-items: start;
   min-height: 0;
-  padding: 6px 12px 0;
-  /* 出牌区唯一的缩放旋钮：牌宽。矮屏整体收一档（见文末的横屏媒体查询）。 */
-  --dt-play-w: 50px;
+  padding: 0 12px;
+  /* 出牌区唯一的缩放旋钮：牌宽。桌上打出来的牌要和手牌一样看得清，
+     矮屏整体收一档（见文末的横屏媒体查询）。 */
+  --dt-play-w: 60px;
 }
 
 /* 桌布中央的椭圆。空场时中间是一大片绿，看不出「这是一张桌子」；
@@ -1428,10 +1442,10 @@ onBeforeUnmount(() => {
    用背景而不是 border 画，避免 1px 描边在缩放时忽粗忽细。 */
 .dt__arena::before {
   position: absolute;
-  top: 54%;
+  top: 50%;
   left: 50%;
   width: min(940px, 86%);
-  height: min(340px, 56%);
+  height: min(360px, 66%);
   transform: translate(-50%, -50%);
   border-radius: 50%;
   background:
@@ -1441,79 +1455,80 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-.dt__cell--left {
-  grid-area: left;
-  justify-self: start;
-  /* 往下挪：座位贴着顶栏时中间会空出一大块。
-     牌变大之后这一挪更有必要——三家挤在顶部，视线全被吸到上面去。 */
-  margin-top: min(16vh, 148px);
-  padding-top: 8px;
+/* 三家座位贴着上、左、右三个角。
+   左右两家往下挪一截：紧贴顶栏时中间会空出一大块，
+   视线全被吸到上面去，牌桌看着像只有半张。 */
+.dt__cell {
+  position: absolute;
+  z-index: 3;
 }
 
-/* 对家那一格只有座位：他出的牌挂在中间的列里（见 .dt__mid），
-   挂在座位下面会把第一行撑高，矮屏上就没地方放中间那手牌了。 */
-.dt__cell--top {
-  grid-area: top;
-  justify-self: center;
-  margin-top: 6px;
+.dt__cell--left {
+  top: 6%;
+  left: 8px;
 }
 
 .dt__cell--right {
-  grid-area: right;
-  justify-self: end;
-  margin-top: min(16vh, 148px);
-  padding-top: 8px;
+  top: 6%;
+  right: 8px;
 }
 
+/* 对家坐在正中上方，他的牌挂在中间偏上（见 .dt__play--top）。 */
+.dt__cell--top {
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* 出牌区。每一家都有一块固定的落点，牌出在这里、也从这里消失，
+   不会因为张数变化就在桌面上来回跳。 */
 .dt__play {
+  position: absolute;
+  z-index: 2;
   display: flex;
-  flex: none;
   align-items: center;
-  min-height: 0;
 }
 
-/* 左右两家往中间靠：贴着中间那一列，而不是各贴屏幕两边。
-   贴边的话牌离人太远、离桌心也太远，眼神得在两头来回跳。 */
+/* 左右两家：各占半屏的正中（也就是屏宽的 25% 与 75%），
+   纵向压在座位下方那一带。贴着屏幕边的话牌离人太远、离桌心也太远。 */
 .dt__play--left {
-  grid-area: lplay;
-  justify-content: flex-end;
-  /* 纵向居中而不是贴着行首：牌桌中间那条带上，三家出的牌要落在
-     同一条水平线上，否则看着像各打各的半张桌子。 */
-  align-self: center;
-  padding-right: 6px;
+  top: 28%;
+  left: 2%;
+  width: 46%;
+  justify-content: center;
 }
 
 .dt__play--right {
-  grid-area: rplay;
-  justify-content: flex-start;
-  align-self: center;
-  padding-left: 6px;
-}
-
-.dt__play--me {
+  top: 28%;
+  right: 2%;
+  width: 46%;
   justify-content: center;
 }
 
+/* 四人的对家：挂在正中偏上，与左右两家错开一条横带。 */
 .dt__play--top {
+  top: 24%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* 自己出的牌跟着 .dt__mid 走，不再单独定位。 */
+.dt__play--me {
+  position: static;
   justify-content: center;
 }
 
-/* 中间那一列：自己出的牌在上，状态文字在下。
-   两者放在同一格里，高度由这一格统一约束：
-   原来自己出的牌独占一行，行高不够时整排往下溢出，
-   正好盖在「提示 / 不要 / 出牌」上面——按钮看得见却点不着。 */
+/* 自己出的牌 + 状态文字：落在桌心偏下，也就是「提示 / 不要 / 出牌」
+   上面那块空地。按钮那一排在手牌区里，两者不会互相压到。 */
 .dt__mid {
+  position: absolute;
+  top: 46%;
+  left: 50%;
   display: flex;
-  grid-area: mid;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  min-width: 0;
-  /* 必须 stretch：网格默认 align-items: start（见 .dt__arena），
-     不撑开的话这一格只有文字那么高，「牌不溢出」就无从谈起。 */
-  align-self: stretch;
-  min-height: 0;
+  transform: translateX(-50%);
 }
 
 .dt__played {
@@ -1534,11 +1549,9 @@ onBeforeUnmount(() => {
   margin-left: 0;
 }
 
-/* 左右两家与自己出的牌走同一个旋钮。对家那手用 xs（30 宽），
-   他离桌心最远，牌一大就把中间那列压没了。 */
-.dt__play--left :deep(.dc),
-.dt__play--right :deep(.dc),
-.dt__play--me :deep(.dc) {
+/* 四家出的牌走同一个旋钮：桌上打出来的牌也要看得清，
+   对家那手不再单独用 xs（30 宽），否则四个人里就他的牌最小。 */
+.dt__play :deep(.dc) {
   --dc-w: var(--dt-play-w);
 }
 
@@ -1578,50 +1591,44 @@ onBeforeUnmount(() => {
 
 /* ===== 自己这一块 ===== */
 
-/* 座位与按钮在上、手牌独占一整行在下。
-   手牌必须整行：只占按钮那一列的话它会偏到屏幕右侧（左边被座位吃掉一百多像素），
-   牌一少就孤零零吊在中间偏右；整行之后才是「屏幕居中」。
-   底部留 20px：牌贴着屏幕底边看着像被裁掉了一截。 */
+/* 操作行在上、手牌独占一行在下。
+   手牌必须整行：只占按钮旁边那一截的话它会偏到屏幕右边，
+   牌一少就孤零零吊在中间偏右；整行之后才是「屏幕居中」。 */
 .dt__mine {
   position: relative;
   z-index: 2;
-  display: grid;
+  display: flex;
   flex: none;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas:
-    'seat actions'
-    'hand hand';
-  align-items: end;
-  gap: 4px 14px;
-  padding: 0 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 16px calc(10px + env(safe-area-inset-bottom, 0px));
 }
 
 /* 观战：没有座位也没有手牌，按钮自己占一行，贴底。 */
 .dt__mine.is-watch {
-  grid-template-areas: 'actions';
-  grid-template-columns: minmax(0, 1fr);
   padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
 }
 
-/* 自己的座位贴着按钮那一行的底边：它比按钮高，靠底才不会把整块往上顶。 */
+/* 自己的头像钉在操作行最左边，也就是屏幕左下角，比对手小一圈。
+   用绝对定位而不是占一列：占一列会把中间那排按钮往右挤半个头像的宽度，
+   永远做不到「屏幕正中」。
+   底边对齐操作行底边（而不是垂直居中）：手牌紧贴着这一行，
+   居中会让头像与名字压到最左边那张牌的点数上。 */
 .dt__mine-seat {
-  grid-area: seat;
-  align-self: center;
+  position: absolute;
+  bottom: 0;
+  left: 0;
 }
 
 .dt__hand {
   display: flex;
-  grid-area: hand;
   align-items: flex-end;
   justify-content: center;
   min-width: 0;
-  /* 高度要容下最大的牌（88 宽 → 123 高）再减去选中抬起的那一段。
-     选中会往上抬 0.32 倍宽度（见 DdzCard 的 .is-selected），
-     牌是底对齐的，所以盒子只要装下牌本身；抬起来的那部分溢到上面去，
-     上面就是按钮那一排，本来就空着。给低了整排会被裁掉底边，
-     给太高又会把中间的桌子压扁。 */
-  height: 154px;
-  padding-bottom: 4px;
+  /* 高度由脚本按牌宽算（见 handBoxHeight），这里只留一个兜底值：
+     首帧还没量到宽度时用它顶住，免得手牌把按钮顶上去。 */
+  height: 156px;
+  padding-bottom: 2px;
   /* 手牌区必须有这行：不然手机上横向滑选会先把页面滚起来。 */
   touch-action: none;
 }
@@ -1638,32 +1645,60 @@ onBeforeUnmount(() => {
 
 /* ===== 操作区 ===== */
 
+/* 按钮永远在屏幕正中：左右两侧不预留不对称的空白。
+   左下角的头像与右下角的「倍数 + 聊天」都是绝对定位，
+   它们不参与这一行的排布，也就不会把按钮挤偏。 */
 .dt__actions {
   position: relative;
   display: flex;
-  grid-area: actions;
   align-items: center;
   justify-content: center;
   gap: 12px;
-  min-height: 56px;
-  /* 右边留出聊天按钮的位置：按钮钉在这一排的最右边，
-     不留的话窄屏上「出牌」会压到它身上。 */
-  padding: 2px 52px 2px 0;
+  min-height: 54px;
+  padding: 2px 8px;
 }
 
-/* 聊天入口：一枚圆的「聊」，钉在操作区右端，也就是屏幕右下角。
-   它不参与居中：参与的话按钮会跟着它的宽度左右晃。 */
-.dt__chatfab {
+/* 右下角：倍数在左、聊天在右。倍数从顶栏挪下来之后，
+   顶栏只剩房号与底牌，窄屏上不用再为它挤位置。
+   这一层压在手牌上面：最右边那张被选中时会往上抬，
+   抬起来的一个角会钻到倍数后面——牌是静态的，按钮不能动。 */
+.dt__hud {
   position: absolute;
   right: 0;
-  bottom: 2px;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dt__mult {
+  padding: 4px 10px;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 214, 143, 0.3);
+  border-radius: 999px;
+  /* 实色底：半透明的话后面那张牌的白色会透出来，倍数看着像糊了。 */
+  background: rgba(6, 32, 25, 0.94);
+  color: rgba(255, 226, 168, 0.85);
+  font-size: 12px;
+}
+
+.dt__mult b {
+  margin-left: 2px;
+  color: #ffd67a;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* 聊天入口：一枚圆的「聊天」，钉在操作行最右端，也就是屏幕右下角。 */
+.dt__chatfab {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   min-width: 46px;
   height: 38px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid rgba(255, 214, 143, 0.38);
   border-radius: 999px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 100%);
@@ -2057,7 +2092,8 @@ onBeforeUnmount(() => {
 
 /* ===== 横屏手机 ===== */
 /* 高度只有三百多像素：顶栏、手牌、按钮各收一档，
-   否则中间的牌桌会被压成一条缝。座位与牌不缩：横屏的宽是够的。 */
+   否则中间的牌桌会被压成一条缝。座位也一起收小——
+   头像 52 加两行字在这点高度里会占掉六成。 */
 @media (max-height: 520px) and (orientation: landscape) {
   .dt__bar {
     padding: 6px 12px;
@@ -2072,48 +2108,114 @@ onBeforeUnmount(() => {
     font-size: 12px;
   }
 
+  /* 高度由脚本按牌宽算（见 handBoxHeight），这里只收底部留白。 */
   .dt__hand {
-    /* 矮屏的牌宽封顶 58（见 layout 那个 computed）：
-       牌高 58 × 1.4 = 81，选中再抬 0.32 × 58 = 19，一共 100。
-       这一行给 100 就不再有余量——再高就得从中间那张桌子上抠。 */
-    height: 100px;
     padding-bottom: 0;
   }
 
-  /* 矮屏只剩两行：座位一行、出牌带一行。出牌带是唯一的 1fr，
-     空间不够时压的是它，而不是让牌溢到按钮上去。 */
   .dt__arena {
-    --dt-play-w: 36px;
-    grid-template-rows: auto minmax(0, 1fr);
+    --dt-play-w: 40px;
+    padding: 0 8px;
   }
 
-  /* 四人局：中间那列要同时放对家与自己两手牌，牌再小一档才塞得下。
-     26 是量出来的：两手牌各 1.4×26、加上状态行与间距，正好等于中间那格的高度
-     （844×390 下 93px）。再大就会顶到座位或按钮上。 */
+  /* 四人局：中间要同时放对家与自己两手牌，牌再小一档才塞得下。 */
   .dt__arena.is-quad {
-    --dt-play-w: 26px;
+    --dt-play-w: 30px;
   }
 
-  /* 对家那手也跟着缩：xs 是 30，比另外三家都大，中间那列就装不下了。 */
-  .dt__arena.is-quad .dt__play--top :deep(.dc) {
-    --dc-w: var(--dt-play-w);
+  .dt__cell--left,
+  .dt__cell--right {
+    top: 2%;
+  }
+
+  .dt__cell--top {
+    top: 0;
+  }
+
+  .dt__arena :deep(.ds__avatar) {
+    width: 38px;
+    height: 38px;
+    font-size: 16px;
+  }
+
+  .dt__arena :deep(.ds.is-me .ds__avatar) {
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
+  }
+
+  .dt__arena :deep(.ds__count) {
+    width: 22px;
+    height: 30px;
+    font-size: 15px;
+  }
+
+  .dt__arena :deep(.ds__name) {
+    font-size: 11px;
+  }
+
+  /* 座位收小之后出牌整体往上提一点，两边不会撞在一起。 */
+  .dt__play--left,
+  .dt__play--right {
+    top: 24%;
+  }
+
+  .dt__mid {
+    top: 52%;
+    gap: 3px;
+  }
+
+  /* 四人局对家那手与自己这手都在正中：一上一下错开。
+     对家座位再收小一圈（它后面还要挂一手牌），
+     36% 与 58% 是量出来的：844×390 下两条牌带各 1.4×30 高，正好不打架。 */
+  .dt__arena.is-quad :deep(.ds__avatar) {
+    width: 32px;
+    height: 32px;
+    font-size: 14px;
+  }
+
+  .dt__arena.is-quad :deep(.ds__count) {
+    width: 20px;
+    height: 28px;
+    font-size: 13px;
+  }
+
+  .dt__arena.is-quad :deep(.ds__name) {
+    font-size: 10px;
+  }
+
+  .dt__arena.is-quad .dt__play--top {
+    top: 36%;
+  }
+
+  .dt__arena.is-quad .dt__mid {
+    top: 58%;
   }
 
   .dt__btn {
-    min-width: 88px;
+    min-width: 84px;
     padding: 7px 16px;
     font-size: 15px;
   }
 
   .dt__actions {
-    min-height: 44px;
-    padding-right: 46px;
+    min-height: 42px;
+    padding: 2px 6px;
   }
 
   .dt__chatfab {
     height: 32px;
     min-width: 40px;
-    padding: 0 8px;
+    padding: 0 10px;
+  }
+
+  .dt__mult {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+
+  .dt__mult b {
+    font-size: 14px;
   }
 
   /* 面板在矮屏上要再收一档：三行表情、八条语录，不压下去就会顶到顶栏上。 */
@@ -2130,88 +2232,21 @@ onBeforeUnmount(() => {
   }
 
   .dt__mine {
-    gap: 0 10px;
-    /* 底部留 10px：横屏本来就只有三百多像素高，
-       全给手牌的话中间那张桌子会被压成一条缝。 */
-    padding: 0 12px 10px;
-  }
-
-  .dt__cell--left,
-  .dt__cell--right {
-    margin-top: 4px;
-  }
-
-  /* 矮屏的空间不够「对家的牌 + 自己的牌 + 状态」三行居中摆，
-     改成贴着底排：多出来的部分往上溢进桌心那片空地，
-     而不是往下压到「提示 / 不要 / 出牌」身上。 */
-  .dt__mid {
-    justify-content: flex-end;
-    gap: 3px;
+    padding: 0 10px 8px;
   }
 
   .dt__tip {
     font-size: 13px;
   }
 
-  /* 四人局把座位卡收小：三家横排时每张卡原来有 250 多像素宽，
-     顶掉的是中间的出牌带——而横屏只有一百多像素高。
-     牌背那叠在这一档先不画，张数文字还在。 */
-  .dt__arena.is-quad :deep(.ds) {
-    gap: 7px;
-    min-width: 112px;
-    padding: 4px 10px 4px 4px;
-  }
-
-  .dt__arena.is-quad :deep(.ds__avatar) {
-    width: 36px;
-    height: 36px;
-    font-size: 15px;
-  }
-
-  .dt__arena.is-quad :deep(.ds__deck) {
-    display: none;
-  }
-
-  .dt__arena.is-quad :deep(.ds__name) {
-    max-width: 72px;
-    font-size: 12px;
-  }
-
   .dt__arena::before {
-    height: 78%;
+    height: 82%;
   }
 }
 
 /* ===== 窄屏 ===== */
 
 @media (max-width: 560px) {
-  /* 手机竖屏：三个座位挤不下一排，把对家那一格收掉，
-     左右两家改成贴着两侧的竖排小卡。 */
-  .dt__arena {
-    grid-template-areas:
-      'left top right'
-      'mid mid mid'
-      'lplay lplay rplay';
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    /* 中间那格给 1fr：出牌与状态落在那张椭圆桌布的中心。 */
-    grid-template-rows: auto 1fr auto;
-  }
-
-  .dt__cell--top {
-    align-self: center;
-  }
-
-  /* 四人局在手机上：三家座位横着排一定放不下（每个 138 宽，屏只有 390），
-     把对家单独提一行，左右两家落到第二行。 */
-  .dt__arena.is-quad {
-    grid-template-areas:
-      'top top top'
-      'left . right'
-      'mid mid mid'
-      'lplay lplay rplay';
-    grid-template-rows: auto auto 1fr auto;
-  }
-
   .dt__bottom-label {
     display: none;
   }
@@ -2223,30 +2258,59 @@ onBeforeUnmount(() => {
     display: none;
   }
 
-  .dt__chatbtn,
-  .dt__exit {
+  .dt__chatbtn {
     padding: 5px 10px;
   }
 
-  /* 窄屏上座位、按钮、手牌竖着排：屏幕只有三百多像素宽，
-     座位和按钮挤在同一行时按钮会窄到放不下「不要 / 出牌」两个词。 */
-  .dt__mine {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      'seat'
-      'actions'
-      'hand';
-    gap: 2px;
-    padding: 0 12px calc(14px + env(safe-area-inset-bottom, 0px));
+  /* 三百多像素宽放不下「头像 + 名字 + 三个按钮」：
+     自己的名字收起来，头像只留一个圆，按钮压在正中。 */
+  .dt__mine-seat :deep(.ds__info) {
+    display: none;
   }
 
   .dt__mine-seat {
-    justify-self: start;
+    left: -4px;
+  }
+
+  /* 倍数与「聊天」两个字也收掉：留着就会压到「出牌」上。 */
+  .dt__mult {
+    display: none;
+  }
+
+  .dt__chatfab {
+    min-width: 40px;
+    padding: 0;
+  }
+
+  .dt__chatfab-text {
+    display: none;
+  }
+
+  .dt__btn {
+    min-width: 78px;
+    padding: 9px 14px;
+    font-size: 15px;
+  }
+
+  .dt__cell--left {
+    left: 2px;
+  }
+
+  .dt__cell--right {
+    right: 2px;
+  }
+
+  .dt__play--left,
+  .dt__play--right {
+    top: 26%;
+  }
+
+  .dt__mid {
+    top: 48%;
   }
 
   .dt__hand {
     width: 100%;
-    height: 104px;
   }
 
   .dt__sheet {

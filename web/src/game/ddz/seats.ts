@@ -20,8 +20,7 @@ export type DdzSeatTile = {
   state: string
 }
 
-// seatTilesOf 把 my-table 的 players 摊成座位卡数据；没有桌时返回空数组。
-//
+// seatTilesOf 把 my-table 的 players 摊成座位卡数据；没有桌时返回空数组。//
 // 空位卡只留 tag：「空位」两个字在标签上已经写了一次，名字再写一次是同句话
 // 说两遍。所以 name 与 state 都留空，模板那边也不画这两行。
 export function seatTilesOf(table: DdzMyTable | null): DdzSeatTile[] {
@@ -89,3 +88,29 @@ export function seatTilesOf(table: DdzMyTable | null): DdzSeatTile[] {
   }
   return tiles
 }
+
+// readyTallyOf 算准备阶段那行「已准备几人 / 房间几人」。
+//
+// 分子只数在座真人：机器人不会点准备，算进去会让刚进桌就显示 1/3，
+// 被读成「已经有一个人准备好了」。分母用房间容量（2 人房就是 2），
+// 不用开局补位之后的实际人数。
+export function readyTallyOf(
+  players: { user_id: number; bot: boolean; ready: boolean }[],
+  capacity: number,
+): { ready: number; capacity: number } {
+  let ready = 0
+  for (const player of players) {
+    if (player.bot || player.user_id === 0) {
+      continue
+    }
+    if (player.ready) {
+      ready += 1
+    }
+  }
+  let total = capacity
+  if (total <= 0) {
+    total = 3
+  }
+  return { ready: ready, capacity: total }
+}
+

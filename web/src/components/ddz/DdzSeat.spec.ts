@@ -49,45 +49,34 @@ function root(props: SeatProps) {
   return wrapper
 }
 
-describe('DdzSeat 牌背', () => {
-  it('对手剩几张就画几张牌背，宽度收在 96px 以内', () => {
+describe('DdzSeat 剩余张数', () => {
+  it('对手剩几张就在小白牌上写几，不再画一叠牌背', () => {
     const wrapper = root({ player: player({ count: 17 }), seat: 1 })
-    expect(wrapper.findAll('.ds__back')).toHaveLength(17)
-
-    // 一叠牌背的总宽由 backStack 算出来写在行内；超了就会挤到座位外面。
-    const deck = wrapper.find('.ds__deck')
-    const width = Number.parseFloat(String(deck.attributes('style')).replace(/[^\d.]/g, ''))
-    expect(width).toBeGreaterThan(20)
-    expect(width).toBeLessThanOrEqual(96)
-  })
-
-  it('自己的座位不画牌背：手牌就在下面摊着', () => {
-    const wrapper = root({ player: player({ count: 17 }), seat: 0, isMe: true })
+    expect(wrapper.find('.ds__count').text()).toBe('17')
+    // 牌背在手机上一叠二十几个元素又小又糊，这一版只留数字。
     expect(wrapper.findAll('.ds__back')).toHaveLength(0)
     expect(wrapper.find('.ds__deck').exists()).toBe(false)
   })
 
-  it('没有手牌时不画牌背，也不写「剩 0 张」', () => {
-    const wrapper = root({ player: player({ count: 0 }), seat: 2 })
-    expect(wrapper.find('.ds__deck').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('剩 0 张')
+  it('自己的座位不上张数牌：手牌就在下面摊着', () => {
+    const wrapper = root({ player: player({ count: 17 }), seat: 0, isMe: true })
     expect(wrapper.find('.ds__count').exists()).toBe(false)
   })
 
-  it('张数文字给精确值，牌背只给「大概多少」', () => {
-    const wrapper = root({ player: player({ count: 7 }), seat: 2 })
-    expect(wrapper.find('.ds__count').text()).toBe('剩 7 张')
-    expect(wrapper.findAll('.ds__back')).toHaveLength(7)
+  it('没有手牌时不写数字，也不出现「0」', () => {
+    const wrapper = root({ player: player({ count: 0 }), seat: 2 })
+    expect(wrapper.find('.ds__count').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('剩 0 张')
   })
 })
 
 describe('DdzSeat 状态标记', () => {
-  it('空位显示问号，不渲染任何牌背', () => {
+  it('空位显示问号，不上张数牌', () => {
     const wrapper = root({ player: null, seat: 3 })
     expect(wrapper.find('.ds').classes()).toContain('is-empty')
     expect(wrapper.find('.ds__name').text()).toBe('空位')
     expect(wrapper.find('.ds__initial').text()).toBe('?')
-    expect(wrapper.find('.ds__deck').exists()).toBe(false)
+    expect(wrapper.find('.ds__count').exists()).toBe(false)
   })
 
   it('服务端发的空座位（user_id 为 0）也算空位，不能写成「玩家 / 离线」', () => {

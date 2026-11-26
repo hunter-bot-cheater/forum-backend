@@ -1,5 +1,5 @@
 <template>
-  <div class="wt">
+  <div class="wt" @contextmenu.prevent>
     <!-- 与对局页同一套排法：左上角一个座位、右上角一个，正中留给「观战」标记。
          观战者没有「我」这一侧，两张卡都不标「你」，也不按视角翻转。 -->
     <header class="wt__bar">

@@ -1,7 +1,8 @@
 <template>
-  <!-- 一个座位：头像 + 名字 + 剩几张 + 地主标记 + 读秒 + 聊天气泡。
-       对手与自己在用同一个组件，靠 is-me 只改尺寸，不改结构：
-       两种结构会让「剩几张」在两处各写一遍，早晚对不上。 -->
+  <!-- 一个座位：头像 + 剩几张 + 名字 + 身份标记 + 读秒 + 聊天气泡。
+       版式按斗地主牌桌的惯例竖着排：头像在上、名字在下，
+       张数单独做成一张立着的小白牌贴在头像内侧（右家贴左边）。
+       对手与自己在用同一个组件，靠 is-me 只改尺寸，不改结构。 -->
   <div
     class="ds"
     :class="{
@@ -15,25 +16,32 @@
     }"
     :style="{ '--ds-hue': hue }"
   >
-    <div class="ds__avatar">
-      <span class="ds__initial">{{ initial }}</span>
+    <div class="ds__top">
+      <div class="ds__avatar">
+        <span class="ds__initial">{{ initial }}</span>
 
-      <!-- 读秒环压在头像外面，从 12 点顺时针走完一圈。
-           用 SVG 而不是 conic-gradient：圆环要描边露出来才有「计时」的感觉，
-           conic-gradient 只能画实心扇形。 -->
-      <svg v-if="active && totalMs > 0" class="ds__ring" viewBox="0 0 100 100" aria-hidden="true">
-        <circle class="ds__ring-bg" cx="50" cy="50" r="46" />
-        <circle
-          class="ds__ring-fg"
-          cx="50"
-          cy="50"
-          r="46"
-          :stroke-dasharray="CIRCUMFERENCE"
-          :stroke-dashoffset="offset"
-        />
-      </svg>
+        <!-- 读秒环压在头像外面，从 12 点顺时针走完一圈。
+             用 SVG 而不是 conic-gradient：圆环要描边露出来才有「计时」的感觉，
+             conic-gradient 只能画实心扇形。 -->
+        <svg v-if="active && totalMs > 0" class="ds__ring" viewBox="0 0 100 100" aria-hidden="true">
+          <circle class="ds__ring-bg" cx="50" cy="50" r="46" />
+          <circle
+            class="ds__ring-fg"
+            cx="50"
+            cy="50"
+            r="46"
+            :stroke-dasharray="CIRCUMFERENCE"
+            :stroke-dashoffset="offset"
+          />
+        </svg>
 
-      <span v-if="active && totalMs > 0" class="ds__secs">{{ secs }}</span>
+        <span v-if="active && totalMs > 0" class="ds__secs">{{ secs }}</span>
+      </div>
+
+      <!-- 剩几张：一张立着的小白牌，数字写在上面。
+           不再画一叠牌背：17 张要渲染 17 个元素，手机上又小又糊，
+           而这行数字才是真正要看的东西。自己的座位不画——手牌就在下面摊着。 -->
+      <span v-if="!isMe && count > 0" class="ds__count">{{ count }}</span>
     </div>
 
     <div class="ds__info">
@@ -42,27 +50,9 @@
         <!-- 只标地主。另外两家按规则必然都是农民，多贴一个「农民」不区分任何东西，
              反而在叫地主之前就把身份写死了（那会儿谁都还不是）。 -->
         <span v-if="landlord" class="ds__badge ds__badge--landlord">地主</span>
-        <!-- 发牌之前张数是 0，「剩 0 张」这种字只会让人以为出错了。 -->
-        <span v-if="player && player.count > 0" class="ds__count">剩 {{ player.count }} 张</span>
         <span v-if="player && player.bot" class="ds__flag">机器人</span>
         <span v-if="offline" class="ds__flag ds__flag--warn">离线</span>
       </span>
-    </div>
-
-    <!-- 牌背：对手还剩多少张，用一叠牌画出来。
-         张数越多叠得越紧（17 张时只露一条边，看着就是厚厚一把），
-         牌少的时候自动摊开，最后几张能一张一张数清——排布由 backStack 算。
-         张数文字保留在左边：它给的是精确值，这一叠给的是「大概多少」的直觉。
-         自己的座位不画：手牌就在下面摊着，再画一叠纯属占地方。 -->
-    <div v-if="deck.width > 0 && !isMe" class="ds__deck" :style="{ width: deck.width + 'px' }" aria-hidden="true">
-      <DdzCard
-        v-for="index in (player?.count ?? 0)"
-        :key="index"
-        class="ds__back"
-        back
-        size="xs"
-        :style="{ left: (index - 1) * deck.step + 'px', '--dc-w': BACK_WIDTH + 'px' }"
-      />
     </div>
 
     <Transition name="ds-pop">
@@ -79,12 +69,7 @@
 // 座位卡。只做展示，不发任何请求：
 // 「你能不能准备、能不能出牌」由牌桌页按阶段判断，组件不该知道规则。
 import { computed } from 'vue'
-import DdzCard from '@/components/ddz/DdzCard.vue'
-import { backStack } from '@/game/ddz/cards'
 import type { DdzPlayer } from '@/game/ddz/types'
-
-// 牌背宽度：20px 的牌 28 高，正好压在座位右侧不抢视线。
-const BACK_WIDTH = 20
 
 const props = withDefaults(
   defineProps<{
@@ -148,14 +133,18 @@ const initial = computed(() => {
 const landlord = computed(() => props.player?.landlord === true)
 const offline = computed(() => taken.value && !!props.player && !props.player.online && !props.player.bot)
 
-// deck 是右侧那叠牌背的排布。没有手牌（准备阶段、观战）时宽度是 0，
-// 模板用 width > 0 判断要不要画，不用再单独判一次阶段。
-const deck = computed(() => backStack(props.player?.count ?? 0, BACK_WIDTH))
+// count 是头像旁那张小白牌上的数字。没有手牌（准备阶段、观战）时不画。
+const count = computed(() => {
+  if (!taken.value || !props.player) {
+    return 0
+  }
+  return props.player.count
+})
 
 const secs = computed(() => Math.max(0, Math.ceil(props.remainMs / 1000)))
 
 // emojiOnly 判断这条聊天是不是「只发了一个表情」。
-// 表情也是文本，用同一套 17px 字号只有指甲盖大，放大成一张贴纸才看得见。
+// 表情也是文本，用同一套字号只有指甲盖大，放大成一张贴纸才看得见。
 // 判据是「没有字母、数字、汉字」：表情与标点都不算字，一句话里只要有字就不放大。
 const emojiOnly = computed(() => {
   const text = props.bubble
@@ -188,39 +177,33 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 </script>
 
 <style scoped>
+/* 座位是竖着的一列：头像（旁边贴张数）在上，名字与身份在下。
+   不再用胶囊底：牌桌中间的白牌、金边、气泡已经够花，
+   再给座位加一层底板，三家的卡会连成一条挡在出牌区前面的横带。 */
 .ds {
   position: relative;
   /* 抬一层：气泡会伸到出牌区上头，不抬的话会被后画的牌盖住半截。 */
   z-index: 3;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 9px;
-  min-width: 132px;
-  padding: 6px 12px 6px 6px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(9, 46, 38, 0.82) 0%, rgba(4, 28, 24, 0.9) 100%);
-  border: 1px solid rgba(255, 214, 143, 0.18);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
-  transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease;
+  gap: 3px;
+  min-width: 84px;
 }
 
-/* 轮到他：整张卡亮一圈金边。牌桌上「该谁了」是最重要的一条信息，
-   只在头像上加环不够，眼睛离开头像那一块就漏掉了。 */
-.ds.is-active {
-  border-color: rgba(255, 214, 143, 0.85);
-  box-shadow:
-    0 0 0 1px rgba(255, 214, 143, 0.35),
-    0 0 18px rgba(255, 194, 82, 0.35),
-    0 6px 16px rgba(0, 0, 0, 0.28);
+/* 右家的张数贴到头像左边，跟自己对视的方向相反：
+   头像永远朝桌心，数字永远夹在头像与桌心之间。 */
+.ds__top {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
 }
 
-.ds.is-empty {
-  opacity: 0.55;
-  border-style: dashed;
+.ds.is-from-right .ds__top {
+  flex-direction: row-reverse;
 }
 
+.ds.is-empty,
 .ds.is-offline {
   opacity: 0.72;
 }
@@ -231,20 +214,31 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, hsl(var(--ds-hue) 62% 58%) 0%, hsl(var(--ds-hue) 58% 38%) 100%);
   color: #fff;
-  font-size: 18px;
+  font-size: 21px;
   font-weight: 700;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+    0 3px 10px rgba(0, 0, 0, 0.32);
+}
+
+/* 轮到他：头像亮一圈金边。牌桌上「该谁了」是最重要的一条信息。 */
+.ds.is-active .ds__avatar {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.4),
+    0 0 0 2px rgba(255, 214, 143, 0.9),
+    0 0 18px rgba(255, 194, 82, 0.45),
+    0 3px 10px rgba(0, 0, 0, 0.32);
 }
 
 .ds.is-me .ds__avatar {
-  width: 46px;
-  height: 46px;
-  font-size: 19px;
+  width: 38px;
+  height: 38px;
+  font-size: 16px;
 }
 
 .ds__ring {
@@ -291,25 +285,56 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
+/* 剩几张：一张立着的小牌，底面就是牌背（深红 + 金色菱纹），
+   数字压在牌背上。用牌背而不是白牌面，是为了让人一眼看出
+   「这是牌的数量」，而不是一张摊开的牌面。 */
+.ds__count {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 27px;
+  height: 37px;
+  border: 1px solid rgba(255, 226, 168, 0.65);
+  border-radius: 4px;
+  background-color: #8d1c1c;
+  background-image:
+    repeating-linear-gradient(45deg, rgba(255, 214, 143, 0.14) 0 2px, transparent 2px 7px),
+    repeating-linear-gradient(-45deg, rgba(255, 214, 143, 0.14) 0 2px, transparent 2px 7px),
+    radial-gradient(circle at 50% 45%, #b63030 0%, #7d1717 70%, #5c1010 100%);
+  color: #fff3d6;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.16),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
 .ds__info {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 1px;
   min-width: 0;
+  max-width: 108px;
 }
 
 .ds__name {
-  max-width: 88px;
+  max-width: 100%;
   overflow: hidden;
   color: #f4f1e6;
   font-size: 13px;
   font-weight: 600;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .ds.is-me .ds__name {
-  font-size: 14px;
+  font-size: 12px;
 }
 
 .ds__meta {
@@ -344,20 +369,7 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   color: #ffb4a2;
 }
 
-/* 牌背那一叠。宽度由 backStack 算出来写在行内，这里只负责定位。 */
-.ds__deck {
-  position: relative;
-  flex: none;
-  height: 28px;
-  margin-left: 1px;
-}
-
-.ds__back {
-  position: absolute;
-  top: 0;
-}
-
-/* 叫分 / 已准备这类短标注贴在座位右侧，不带箭头：
+/* 叫分 / 已准备这类短标注贴在座位上边，不带箭头：
    它与聊天气泡的区别是「状态」和「说话」，混在一起会分不清哪句要回。 */
 .ds__note {
   position: absolute;
@@ -373,19 +385,16 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   white-space: nowrap;
 }
 
-/* 气泡从座位左边缘往右长，不做水平居中。
-   居中的话（left: 50% + translateX(-50%)）绝对定位的可用宽度只有
-   「容器宽 - left」这几十像素，一句「17 张牌你能秒我？」会被折成三行。
-   用 max-content 才能按内容撑开，再靠 max-width 兜住长句。
-   字号与内边距这一版都放大了：原来 15px 缩在牌桌角上，一桌三个人
-   各自一句，没人看得清说的是什么。 */
+/* 自己的气泡往上长（座位在屏幕底边，往下就没地方了）；
+   对手的三家一律往下挂，正好落在桌心。 */
 .ds__bubble {
   position: absolute;
   bottom: calc(100% + 10px);
-  left: 0;
+  left: 50%;
   width: max-content;
   max-width: min(320px, calc(100vw - 24px));
   padding: 11px 16px;
+  transform: translateX(-50%);
   border: 1px solid rgba(255, 214, 143, 0.9);
   border-radius: 12px;
   background: #fffdf5;
@@ -407,29 +416,36 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   line-height: 1.15;
 }
 
-/* 气泡的小尖角：用一个旋转的方块贴在底边左侧（对着头像），
-   比 border 三角形好对齐。 */
+/* 气泡的小尖角：用一个旋转的方块贴在上/下边，指着自己的头像。 */
 .ds__bubble::after {
   position: absolute;
   top: 100%;
-  left: 22px;
+  left: 50%;
   width: 8px;
   height: 8px;
   margin-top: -4px;
+  margin-left: -4px;
   transform: rotate(45deg);
   background: #fffdf5;
   content: '';
 }
 
-/* 对手的气泡一律往「下」挂：三家都坐在牌桌的上半圈，
-   往上长会顶进顶栏（实测右家的气泡正好压住全屏与退出两颗按钮，
-   点都点不到）。往下长正好落在桌心，也就是视线本来就在的地方。 */
+/* 左家：气泡从他座位左边往右长（朝桌心），尖角对着头像。 */
+.ds.is-from-left .ds__bubble {
+  left: 0;
+  transform: none;
+}
+
+.ds.is-from-left .ds__bubble::after {
+  left: 22px;
+}
 
 /* 右家：气泡从他座位右边往左长（朝桌心），尖角改到右边。
-   默认的 left: 0 会让气泡一直伸到屏幕外去。 */
+   不这么做的话一句长话会一直伸到屏幕外去。 */
 .ds.is-from-right .ds__bubble {
   right: 0;
   left: auto;
+  transform: none;
 }
 
 .ds.is-from-right .ds__bubble::after {
@@ -437,6 +453,8 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   left: auto;
 }
 
+/* 对手的三家都把气泡翻到座位下方：往上长会顶进顶栏
+   （实测右家的气泡正好压住全屏与退出两颗按钮，点都点不到）。 */
 .ds.is-from-left .ds__bubble,
 .ds.is-from-right .ds__bubble,
 .ds.is-from-top .ds__bubble {
@@ -461,7 +479,7 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
     transform 0.16s ease;
 }
 
-/* 短标注是居中定位的（translateX(-50%)），气泡是左边定位的：
+/* 短标注是居中定位的（translateX(-50%)），气泡也是：
    两者的入场位移不一样，所以分成两个动画名，否则各自会跳一下。 */
 .ds-pop-enter-from,
 .ds-pop-leave-to {
@@ -472,6 +490,13 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 .ds-bubble-pop-enter-from,
 .ds-bubble-pop-leave-to {
   opacity: 0;
+  transform: translate(-50%, 4px);
+}
+
+.ds.is-from-left .ds-bubble-pop-enter-from,
+.ds.is-from-left .ds-bubble-pop-leave-to,
+.ds.is-from-right .ds-bubble-pop-enter-from,
+.ds.is-from-right .ds-bubble-pop-leave-to {
   transform: translateY(4px);
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { seatTilesOf } from '@/game/ddz/seats'
+import { seatTilesOf, readyTallyOf } from '@/game/ddz/seats'
 import type { DdzMyTable, DdzMyTablePlayer } from '@/api/ddz'
 
 // 大厅座位卡文字的用例。
@@ -122,5 +122,49 @@ describe('seatTilesOf', () => {
       table({ players: [player({ seat: 0 })] }),
     )
     expect(emptyReady[0].ready).toBe(false)
+  })
+})
+
+// readyTallyOf 决定牌桌上那行「等待准备 x/y」。
+// 刚进桌时一个都没准备：写成 1/3 会被读成「已经有一个人准备好了」，
+// 所以分子必须是「准备了的真人」，而不是「坐了几个人」。
+describe('readyTallyOf', () => {
+  it('刚进桌一个人都没准备时是 0/3', () => {
+    const tally = readyTallyOf(
+      [
+        { user_id: 7, bot: false, ready: false },
+        { user_id: 0, bot: false, ready: false },
+        { user_id: 0, bot: false, ready: false },
+      ],
+      3,
+    )
+    expect(tally).toEqual({ ready: 0, capacity: 3 })
+  })
+
+  it('2 人房的分母是 2，不是开局补到的 3', () => {
+    const tally = readyTallyOf(
+      [
+        { user_id: 7, bot: false, ready: true },
+        { user_id: 0, bot: false, ready: false },
+      ],
+      2,
+    )
+    expect(tally).toEqual({ ready: 1, capacity: 2 })
+  })
+
+  it('机器人不会准备，也不算进分子', () => {
+    const tally = readyTallyOf(
+      [
+        { user_id: 7, bot: false, ready: true },
+        { user_id: 8, bot: false, ready: false },
+        { user_id: 0, bot: true, ready: true },
+      ],
+      4,
+    )
+    expect(tally).toEqual({ ready: 1, capacity: 4 })
+  })
+
+  it('容量缺失时按 3 人兜底', () => {
+    expect(readyTallyOf([], 0)).toEqual({ ready: 0, capacity: 3 })
   })
 })

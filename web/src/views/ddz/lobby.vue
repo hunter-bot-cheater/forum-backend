@@ -44,8 +44,26 @@
     <div class="dl__body">
       <div class="dl__main">
         <section class="dl__room">
+          <!-- 标题右边直接挂人数标签：原来这块在没有桌时是一整页「开一张牌桌」
+               表单，标题与人数分成两处，进桌之后标签又消失。
+               现在两种状态共用一行头，标签始终在同一个位置。 -->
           <div class="dl__room-head">
-            <h2 class="dl__room-title">{{ table ? '我的牌桌' : '开一张牌桌' }}</h2>
+            <div class="dl__room-left">
+              <h2 class="dl__room-title">我的牌桌</h2>
+              <div class="dl__modes" role="group" aria-label="几人房">
+                <button
+                  v-for="option in SEAT_OPTIONS"
+                  :key="option.seats"
+                  class="dl__mode"
+                  :class="{ 'is-active': currentSeats === option.seats }"
+                  type="button"
+                  :disabled="table !== null"
+                  @click="seats = option.seats"
+                >
+                  {{ option.title }}
+                </button>
+              </div>
+            </div>
             <div v-if="table" class="dl__code">
               <span class="dl__code-label">房号</span>
               <span class="dl__code-value">{{ table.code }}</span>
@@ -55,23 +73,9 @@
             </div>
           </div>
 
-          <!-- 没有桌：先选几个人玩。2 人房开局会补一个机器人，
-               所以文案要说清楚，不然坐进来的人会以为自己掉进了一个 bug。 -->
+          <!-- 没有桌：人数已经在标题右边选好，这里只留一句说明与开桌按钮。 -->
           <template v-if="!table">
-            <div class="dl__modes">
-              <button
-                v-for="option in SEAT_OPTIONS"
-                :key="option.seats"
-                class="dl__mode"
-                :class="{ 'is-active': seats === option.seats }"
-                type="button"
-                @click="seats = option.seats"
-              >
-                <span class="dl__mode-name">{{ option.title }}</span>
-                <span class="dl__mode-desc">{{ option.desc }}</span>
-              </button>
-            </div>
-
+            <p class="dl__hint">2 人房开局会补一个机器人；也可以在右边点人邀请，会自动开桌。</p>
             <div class="dl__actions">
               <button class="dl__primary" type="button" :disabled="creating" @click="onCreate">
                 {{ creating ? '开桌中…' : '开一桌' }}
@@ -238,9 +242,9 @@ const router = useRouter()
 // 人数选项。2 人房开局会补一个机器人：两个真人各 26 张没有配合可言，
 // 补一位才是能玩的斗地主。4 人是两副牌的四人局。
 const SEAT_OPTIONS = [
-  { seats: 2, title: '2 人', desc: '补一个机器人' },
-  { seats: 3, title: '3 人', desc: '标准局' },
-  { seats: 4, title: '4 人', desc: '两副牌' },
+  { seats: 2, title: '2 人' },
+  { seats: 3, title: '3 人' },
+  { seats: 4, title: '4 人' },
 ]
 
 // 轮询节奏：自己的桌要快，因为它会决定卡上画「开一桌」还是座位图。
@@ -257,11 +261,21 @@ const leaving = ref(false)
 const copiedCode = ref(false)
 const inviteOpen = ref(false)
 
-// table 是「我此刻坐着的那张桌」。null 表示没坐，卡片显示开桌表单。
+// table 是「我此刻坐着的那张桌」。null 表示没坐，卡片显示「开一桌」。
 const table = ref<DdzMyTable | null>(null)
 const online = ref<DdzOnlineUser[]>([])
 const live = ref<DdzLiveTable[]>([])
 const onlineError = ref('')
+
+// currentSeats 是标签上高亮的那个人数。
+// 有桌时以桌子容量为准（此时标签只是信息，不可点）；没桌时是本地选择。
+const currentSeats = computed(() => {
+  const current = table.value
+  if (current) {
+    return current.capacity
+  }
+  return seats.value
+})
 
 // inviting 是正在发邀请的那个人；sentIds 是本页已经邀请过的人。
 const inviting = ref(0)
@@ -928,10 +942,19 @@ onBeforeUnmount(() => {
 
 .dl__room-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 14px;
+}
+
+/* 标题与人数标签同在一行：标签跟着标题走，
+   不再是有桌就消失、没桌才出现。 */
+.dl__room-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
 .dl__room-title {
@@ -939,6 +962,7 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-weight: 600;
   color: var(--fs-text-1);
+  white-space: nowrap;
 }
 
 .dl__code {
@@ -972,48 +996,47 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-/* 人数选择：三块等宽按钮，选中的一块用主色描边 + 浅底。 */
+/* 人数标签：三个小胶囊。有桌时禁用，只表示这张桌是几人房——
+   这时改人数没有意义，桌子已经开出去了。 */
 .dl__modes {
   display: flex;
-  gap: 10px;
+  gap: 6px;
 }
 
 .dl__mode {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  padding: 14px 8px 12px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fs-text-2);
   background: var(--fs-surface-hover);
   border: 1px solid transparent;
-  border-radius: var(--fs-radius);
+  border-radius: 999px;
   cursor: pointer;
-  transition: border-color 0.16s, background-color 0.16s;
+  transition:
+    border-color 0.16s,
+    background-color 0.16s,
+    color 0.16s;
 }
 
-.dl__mode:hover {
+.dl__mode:hover:not(:disabled) {
   border-color: var(--fs-line);
 }
 
 .dl__mode.is-active {
-  border-color: var(--fs-primary);
-  background: var(--fs-primary-weak);
-}
-
-.dl__mode-name {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--fs-text-1);
-}
-
-.dl__mode.is-active .dl__mode-name {
   color: var(--fs-primary);
+  background: var(--fs-primary-weak);
+  border-color: var(--fs-primary);
 }
 
-.dl__mode-desc {
-  font-size: 12px;
+.dl__mode:disabled {
+  cursor: default;
+}
+
+/* 没桌时的那句说明：只在需要解释「2 人房会补机器人」时出现。 */
+.dl__hint {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.6;
   color: var(--fs-text-3);
 }
 

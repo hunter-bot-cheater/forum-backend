@@ -1,50 +1,22 @@
 <template>
   <!-- 邀请弹层。挂在布局里，任何页面收到 pool_invite 都会弹出来。
        不做成路由跳转：把用户从正在读的文章上踢走，只为了问一句「打一局吗」，
-       被拒之后还得自己找回来，代价太高。 -->
-  <div v-if="current" class="pi" role="dialog" aria-modal="true" aria-labelledby="pi-title">
-    <div class="pi__mask" @click="onLater"></div>
-
-    <div class="pi__card">
-      <div class="pi__accent" aria-hidden="true"></div>
-
-      <p id="pi-title" class="pi__kicker">对局邀请</p>
-
-      <div class="pi__who">
-        <el-avatar :size="52" :src="current.from.avatar || undefined" :style="{ backgroundColor: avatarColor(current.from.nickname) }">
-          {{ initial }}
-        </el-avatar>
-        <div class="pi__meta">
-          <span class="pi__name">{{ current.from.nickname || '有人' }}</span>
-          <span class="pi__desc">邀请你打一局中式八球</span>
-        </div>
-      </div>
-
-      <dl class="pi__facts">
-        <div class="pi__fact">
-          <dt>房号</dt>
-          <dd class="pi__code">{{ current.room_code }}</dd>
-        </div>
-        <div class="pi__fact">
-          <dt>有效</dt>
-          <!-- 倒计时按 store 里记的本地截止时刻算：协议给的 expires_in 只是
-               「服务端发这一帧时还剩多少秒」，排队到现在早已不准。 -->
-          <dd>{{ remain }} 秒</dd>
-        </div>
-      </dl>
-
-      <div class="pi__actions">
-        <button class="pi__btn pi__btn--ghost" type="button" :disabled="acting !== ''" @click="onDecline">
-          {{ acting === 'decline' ? '已拒绝' : '拒绝' }}
-        </button>
-        <button class="pi__btn pi__btn--primary" type="button" :disabled="acting !== ''" @click="onAccept">
-          {{ acting === 'accept' ? '处理中…' : '接受，进房间' }}
-        </button>
-      </div>
-
-      <button class="pi__later" type="button" @click="onLater">稍后再说</button>
-    </div>
-  </div>
+       被拒之后还得自己找回来，代价太高。
+       外观与斗地主共用 GameInviteDialog，只有标题、说明与接受按钮的字不同。 -->
+  <GameInviteDialog
+    v-if="current"
+    kicker="对局邀请"
+    desc="邀请你打一局中式八球"
+    accept-label="接受，进房间"
+    :nickname="current.from.nickname || '有人'"
+    :avatar="current.from.avatar"
+    :code="current.room_code"
+    :remain="remain"
+    :acting="acting"
+    @accept="onAccept"
+    @decline="onDecline"
+    @later="onLater"
+  />
 </template>
 
 <script setup lang="ts">
@@ -55,9 +27,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import GameInviteDialog from '@/components/game/GameInviteDialog.vue'
 import { usePoolStore } from '@/store/modules/pool'
-import { avatarColor } from '@/utils/avatar'
-import { initials } from '@/utils/format'
 
 const router = useRouter()
 const pool = usePoolStore()
@@ -75,14 +46,6 @@ const acting = ref<'' | 'accept' | 'decline'>('')
 const remain = ref(0)
 
 let timer: ReturnType<typeof setInterval> | null = null
-
-const initial = computed(() => {
-  const name = current.value?.from.nickname
-  if (!name) {
-    return ''
-  }
-  return initials(name)
-})
 
 // startCountdown 起一支 1Hz 的表，每次按本地截止时刻重算剩余秒数。
 //
@@ -243,167 +206,3 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
 })
 </script>
-
-<style scoped>
-/* 固定铺满整屏，z-index 高于顶栏（100）但低于 Element Plus 的弹窗（2000+），
-   这样对局中弹出的确认框不会被邀请卡盖住。 */
-.pi {
-  position: fixed;
-  inset: 0;
-  z-index: 1200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
-.pi__mask {
-  position: absolute;
-  inset: 0;
-  background: rgba(9, 12, 18, 0.42);
-  backdrop-filter: blur(2px);
-}
-
-.pi__card {
-  position: relative;
-  width: 100%;
-  max-width: 320px;
-  padding: 26px 22px 14px;
-  overflow: hidden;
-  background: var(--fs-surface);
-  border-radius: 18px;
-  box-shadow: 0 18px 50px rgba(9, 12, 18, 0.32);
-  animation: pi-in 0.18s ease-out;
-}
-
-/* 顶部一条主色渐变：这张卡是打断性的，
-   和站内其它白卡长得一样会让人以为是可以忽略的提示条。 */
-.pi__accent {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: linear-gradient(90deg, var(--fs-primary), #7aa3ff);
-}
-
-.pi__kicker {
-  margin: 0 0 16px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 2px;
-  color: var(--fs-text-3);
-}
-
-.pi__who {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.pi__meta {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.pi__name {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--fs-text-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pi__desc {
-  font-size: 13px;
-  color: var(--fs-text-2);
-}
-
-.pi__facts {
-  display: flex;
-  gap: 10px;
-  margin: 18px 0 20px;
-}
-
-.pi__fact {
-  flex: 1;
-  padding: 8px 10px;
-  background: var(--fs-primary-weak);
-  border-radius: 10px;
-}
-
-.pi__fact dt {
-  font-size: 11px;
-  color: var(--fs-text-3);
-}
-
-.pi__fact dd {
-  margin: 2px 0 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--fs-text-1);
-}
-
-/* 房号用等宽字体并拉开字距：这串数字是要念给对面听的，
-   常规字体的 0 与 6、1 与 7 在小字号下容易读错。 */
-.pi__code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  letter-spacing: 2px;
-}
-
-.pi__actions {
-  display: flex;
-  gap: 10px;
-}
-
-.pi__btn {
-  flex: 1;
-  height: 42px;
-  font-size: 15px;
-  font-weight: 600;
-  border: none;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: opacity 0.15s, background-color 0.15s;
-}
-
-.pi__btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.pi__btn--ghost {
-  color: var(--fs-text-2);
-  background: var(--fs-surface-hover);
-}
-
-.pi__btn--primary {
-  color: #fff;
-  background: var(--fs-primary);
-}
-
-.pi__later {
-  width: 100%;
-  margin-top: 10px;
-  padding: 8px 0;
-  font-size: 13px;
-  color: var(--fs-text-3);
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-
-@keyframes pi-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-</style>

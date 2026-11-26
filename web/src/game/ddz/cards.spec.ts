@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  backStack,
   bidChoices,
   handLayout,
   isJoker,
@@ -260,48 +259,5 @@ describe('handLayout', () => {
     const result = handLayout(10, 0)
     expect(Number.isFinite(result.width)).toBe(true)
     expect(result.width).toBeGreaterThan(0)
-  })
-})
-
-// 对手那一叠牌背。要求是「牌多大概看得出，牌少能数清」：
-// 张数越多叠得越紧，但永远留着一条边；总宽有硬上限，不能把座位撑成一条。
-describe('backStack', () => {
-  it('没有牌时不占宽度', () => {
-    expect(backStack(0)).toEqual({ step: 20, width: 0 })
-  })
-
-  it('一张牌就是一张的宽度', () => {
-    expect(backStack(1)).toEqual({ step: 20, width: 20 })
-  })
-
-  it('四张以内完全不叠，能一张一张数', () => {
-    for (const count of [2, 3, 4]) {
-      const stack = backStack(count)
-      expect(stack.step).toBe(20)
-      expect(stack.width).toBe(count * 20)
-    }
-  })
-
-  it('张数越多，露出的部分越少（单调不增）', () => {
-    let previous = 20
-    for (let count = 4; count <= 20; count += 1) {
-      const stack = backStack(count)
-      expect(stack.step).toBeLessThanOrEqual(previous)
-      previous = stack.step
-    }
-  })
-
-  it('二十张也还留得出边，并且总宽不超过上限', () => {
-    for (const count of [10, 13, 17, 20]) {
-      const stack = backStack(count)
-      // 每条边至少 2px：再窄就糊成一整块，数不出「大概多少」。
-      expect(stack.step).toBeGreaterThanOrEqual(2)
-      expect(stack.width).toBeLessThanOrEqual(96)
-    }
-  })
-
-  it('宽度是按每张的间距真算出来的，不是估的', () => {
-    const stack = backStack(9)
-    expect(stack.width).toBeCloseTo(20 + 8 * stack.step, 1)
   })
 })

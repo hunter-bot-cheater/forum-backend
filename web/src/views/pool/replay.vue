@@ -1,5 +1,5 @@
 <template>
-  <div class="rp">
+  <div class="rp" @contextmenu.prevent>
     <header class="rp__bar">
       <button class="rp__back" type="button" aria-label="返回" @click="back">
         <el-icon :size="18"><ArrowLeft /></el-icon>

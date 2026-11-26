@@ -1,34 +1,34 @@
 <template>
-  <!-- 邀请卡片。挂在根组件上，任何页面收到 ddz_invite 都能看到。
-       位置在左下角：牌桌页的右下角是聊天按钮，压在那儿会挡住它。 -->
-  <div v-if="items.length > 0" class="dit">
-    <div v-for="item in items" :key="item.invite_id" class="dit__card">
-      <img v-if="item.from.avatar" class="dit__avatar" :src="item.from.avatar" alt="" />
-      <span v-else class="dit__avatar dit__avatar--text">{{ initial(item.from.nickname) }}</span>
-
-      <div class="dit__text">
-        <p class="dit__name">{{ item.from.nickname || '有人' }} 邀你打牌</p>
-        <p class="dit__meta">房号 {{ item.code }} · {{ left(item) }} 秒后失效</p>
-      </div>
-
-      <button class="dit__btn dit__btn--go" type="button" :disabled="busy" @click="onAccept(item)">
-        {{ busy ? '进入中…' : '接受' }}
-      </button>
-      <button class="dit__btn" type="button" @click="onDecline(item)">拒绝</button>
-    </div>
-  </div>
+  <!-- 斗地主邀请弹层。外观与台球同一份组件，只有标题、说明与去处不同。
+       只弹最前面那一条：一个人同时收到两条邀请时，先把一条处理完，
+       下一条再接着弹，而不是叠两张卡盖住半屏。 -->
+  <GameInviteDialog
+    v-if="current"
+    kicker="斗地主邀请"
+    desc="邀请你打一局斗地主"
+    accept-label="接受，进牌桌"
+    :nickname="current.from.nickname || '有人'"
+    :avatar="current.from.avatar"
+    :code="current.code"
+    :remain="left(current)"
+    :acting="acting"
+    @accept="onAccept(current)"
+    @decline="onDecline(current)"
+    @later="onLater(current)"
+  />
 </template>
 
 <script setup lang="ts">
-// 斗地主的邀请卡片。
+// 斗地主的邀请弹层。
 //
 // 两条到达路径都要有：
 //   - 实时推送 ddz_invite（用户在别的页面时也能立刻弹出来）；
 //   - 每 20 秒拉一次 pending（推送只在全局 WS 连着时有效，而牌桌页走的是
 //     裸路由，那条连接不一定在）。
 // 接受之后直接跳牌桌页：服务端已经把座位占好了，WS 连上去就是坐在那儿。
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import GameInviteDialog from '@/components/game/GameInviteDialog.vue'
 import {
   acceptDdzInvite,
   declineDdzInvite,
@@ -43,10 +43,19 @@ type Tracked = DdzPendingInvite & { expires_at: number }
 
 const router = useRouter()
 const items = ref<Tracked[]>([])
-const busy = ref(false)
+// acting 标记正在处理哪一边，两个按钮一起锁住，避免连点拿到 404。
+const acting = ref<'' | 'accept' | 'decline'>('')
 let timer: ReturnType<typeof setInterval> | null = null
 let clock: ReturnType<typeof setInterval> | null = null
 const now = ref(Date.now())
+
+// current 是当前要弹的那一条。排队按到达顺序，处理完自然轮到下一条。
+const current = computed<Tracked | null>(() => {
+  if (items.value.length === 0) {
+    return null
+  }
+  return items.value[0]
+})
 
 // upsert 收一条邀请，重复的不再插一遍（推送与轮询可能同时到）。
 function upsert(invite: DdzPendingInvite) {
@@ -87,39 +96,49 @@ async function refresh() {
   }
 }
 
-function initial(name: string): string {
-  return (name || '?').slice(0, 1)
-}
-
 // left 返回还剩几秒，用来渲染倒计时。
 function left(item: Tracked): number {
   return Math.max(0, Math.ceil((item.expires_at - now.value) / 1000))
 }
 
+// onAccept 接受邀请并进桌。失败时把这条摘掉：
+// 「人满 / 已失效」的说明由拦截器弹，留着卡片只会诱导再点一次。
 async function onAccept(item: Tracked) {
-  if (busy.value) {
+  if (acting.value !== '') {
     return
   }
-  busy.value = true
+  acting.value = 'accept'
   try {
     const result = await acceptDdzInvite(item.invite_id)
     drop(item.invite_id)
     void router.push({ path: '/ddz/table/' + result.table_id, query: { code: result.code } })
   } catch {
-    // 「人满 / 已失效」的说明由拦截器弹；这张卡片也不再有用。
     drop(item.invite_id)
   } finally {
-    busy.value = false
+    acting.value = ''
   }
 }
 
+// onDecline 拒绝：先在界面上收起，再通知服务端。
 async function onDecline(item: Tracked) {
+  if (acting.value !== '') {
+    return
+  }
+  acting.value = 'decline'
   drop(item.invite_id)
   try {
     await declineDdzInvite(item.invite_id)
   } catch {
     // 拒绝失败无所谓：邀请会自然过期。
+  } finally {
+    acting.value = ''
   }
+}
+
+// onLater 先放一放：本地收起，不通知服务端。
+// 邀请 60 秒后自然过期，发起人那边仍会看到「等待中」直到超时。
+function onLater(item: Tracked) {
+  drop(item.invite_id)
 }
 
 let offFrame: (() => void) | null = null
@@ -172,87 +191,3 @@ onBeforeUnmount(() => {
   }
 })
 </script>
-
-<style scoped>
-.dit {
-  position: fixed;
-  left: 12px;
-  bottom: 12px;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: min(360px, calc(100vw - 24px));
-}
-
-.dit__card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid rgba(255, 214, 143, 0.4);
-  border-radius: 12px;
-  background: linear-gradient(180deg, #0d4032 0%, #082a21 100%);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
-  color: #f4f1e6;
-}
-
-.dit__avatar {
-  width: 34px;
-  height: 34px;
-  flex: none;
-  border-radius: 50%;
-  object-fit: cover;
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.dit__avatar--text {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.dit__text {
-  flex: 1;
-  min-width: 0;
-}
-
-.dit__name {
-  overflow: hidden;
-  font-size: 14px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dit__meta {
-  margin-top: 2px;
-  color: rgba(244, 241, 230, 0.6);
-  font-size: 12px;
-}
-
-.dit__btn {
-  flex: none;
-  padding: 6px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 999px;
-  background: transparent;
-  color: rgba(244, 241, 230, 0.85);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.dit__btn--go {
-  border-color: #ffd67a;
-  background: #ffd67a;
-  color: #4a2d00;
-  font-weight: 600;
-}
-
-.dit__btn:disabled {
-  opacity: 0.7;
-  cursor: default;
-}
-</style>
