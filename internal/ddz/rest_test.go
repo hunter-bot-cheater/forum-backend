@@ -49,6 +49,7 @@ func newRestServer(t *testing.T) *restServer {
 	})
 	router.POST("/api/ddz/tables", handler.CreateTable)
 	router.POST("/api/ddz/tables/join", handler.JoinTable)
+	router.GET("/api/ddz/my-table", handler.MyTable)
 	router.GET("/api/ddz/tables/:id", handler.Table)
 	router.POST("/api/ddz/tables/:id/leave", handler.LeaveTable)
 	router.GET("/api/ddz/online", handler.Online)
@@ -350,5 +351,60 @@ func TestRestCreateTableMovesSeat(t *testing.T) {
 	}
 	if got := newTable.Snapshot(Spectator).Players[0].UserID; got != 7 {
 		t.Fatalf("新桌 0 号位应当是他，实际 %d", got)
+	}
+}
+
+// TestRestMyTable 大厅靠这条接口找回自己那张桌。
+//
+// 没坐着的时候必须是 200 + null，不能是 404：大厅每次刷新都会问一遍，
+// 错误码会被请求拦截器弹成红条，没开桌的人一进大厅就看到一条报错。
+func TestRestMyTable(t *testing.T) {
+	server := newRestServer(t)
+
+	code, payload := server.do(t, http.MethodGet, "/api/ddz/my-table", "7", "")
+	if code != http.StatusOK {
+		t.Fatalf("没开桌时应当 200，实际 %d：%s", code, payload.Message)
+	}
+	if string(payload.Data) != "null" {
+		t.Fatalf("没开桌时 data 应当是 null，实际 %s", payload.Data)
+	}
+
+	_, created := server.do(t, http.MethodPost, "/api/ddz/tables", "7", `{"seats":4}`)
+	mine := dataOf[tableResp](t, created)
+
+	code, payload = server.do(t, http.MethodGet, "/api/ddz/my-table", "7", "")
+	if code != http.StatusOK {
+		t.Fatalf("查自己的桌应当 200，实际 %d", code)
+	}
+	got := dataOf[tableInfo](t, payload)
+	if got.TableID != mine.TableID {
+		t.Fatalf("应当返回 %d 号桌，实际 %d", mine.TableID, got.TableID)
+	}
+	if got.Code != mine.Code {
+		t.Fatalf("房号应当与开桌时一致：%q / %q", got.Code, mine.Code)
+	}
+	if got.Capacity != 4 {
+		t.Fatalf("容量应当跟着开桌时的 4 人，实际 %d", got.Capacity)
+	}
+	// 座位号要跟着人走：大厅靠它在座位图上标「你」，光比对 user_id 的话
+	// 资料还没拉回来时（userId=0）会一个都标不出来。
+	if got.You != 0 {
+		t.Fatalf("开桌的人应当在 0 号位，实际 %d", got.You)
+	}
+	if len(got.Players) != 4 {
+		t.Fatalf("四人桌应当返回 4 个座位，实际 %d", len(got.Players))
+	}
+
+	// 别人查到的必须不是这张桌：这条接口按人查，不按房号查。
+	_, payload = server.do(t, http.MethodGet, "/api/ddz/my-table", "8", "")
+	if string(payload.Data) != "null" {
+		t.Fatalf("没坐下的人不该看到别人的桌，实际 %s", payload.Data)
+	}
+
+	// 退出之后立刻回到 null：大厅要能马上画回「开一桌」。
+	server.do(t, http.MethodPost, "/api/ddz/tables/"+strconv.FormatUint(uint64(mine.TableID), 10)+"/leave", "7", "")
+	_, payload = server.do(t, http.MethodGet, "/api/ddz/my-table", "7", "")
+	if string(payload.Data) != "null" {
+		t.Fatalf("退桌之后应当是 null，实际 %s", payload.Data)
 	}
 }

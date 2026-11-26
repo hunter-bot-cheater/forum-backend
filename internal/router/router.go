@@ -452,6 +452,7 @@ func New(deps Deps) (*gin.Engine, error) {
 			// 开局之后的准备、取消准备、叫分、出牌都在 /api/ws/ddz 上。
 			auth.POST("/ddz/tables", ddzRest.CreateTable)
 			auth.POST("/ddz/tables/join", ddzRest.JoinTable)
+			auth.GET("/ddz/my-table", ddzRest.MyTable)
 			auth.GET("/ddz/tables/:id", ddzRest.Table)
 			auth.POST("/ddz/tables/:id/leave", ddzRest.LeaveTable)
 			// 大厅的三块：谁能邀请、哪桌能围观、我收到了谁的邀请。

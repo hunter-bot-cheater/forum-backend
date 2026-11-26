@@ -111,11 +111,36 @@ func (h *Handler) JoinTable(c *gin.Context) {
 	response.OK(c, tableResp{TableID: table.ID(), Code: payload.Code, Capacity: table.Capacity()})
 }
 
+// MyTable 返回「我此刻坐着的那张牌桌」，没坐就返回 null。
+//
+// 大厅要靠它画自己那张桌：开完桌跳进牌桌页、再退回大厅时，前端手里没有
+// 任何牌桌编号（开桌的返回值只活在牌桌页的内存里），不给这条接口，
+// 大厅就只能再开一张——而开新桌会把他从旧桌上摘下来，等于把一桌人晾在那儿。
+func (h *Handler) MyTable(c *gin.Context) {
+	userID, ok := httputil.CurrentUserID(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+
+	for _, table := range h.manager.List() {
+		seat := seatOf(table, userID)
+		if seat == Spectator {
+			continue
+		}
+		response.OK(c, tableInfoOf(table, seat))
+		return
+	}
+	// 没坐着任何一桌是常态，不该给错误码：大厅拿到 null 就去画「开一桌」。
+	response.OK(c, nil)
+}
+
 // Table 返回一张桌子的概况：现在几个人、在什么阶段。
 //
 // 给「点进链接先看一眼」用，所以只有公开信息，不带任何手牌。
 func (h *Handler) Table(c *gin.Context) {
-	if _, ok := httputil.CurrentUserID(c); !ok {
+	userID, ok := httputil.CurrentUserID(c)
+	if !ok {
 		response.Error(c, http.StatusUnauthorized, "未登录")
 		return
 	}
@@ -124,7 +149,7 @@ func (h *Handler) Table(c *gin.Context) {
 	if !ok {
 		return
 	}
-	response.OK(c, tableInfoOf(table))
+	response.OK(c, tableInfoOf(table, seatOf(table, userID)))
 }
 
 // LeaveTable 主动离开牌桌。
@@ -173,7 +198,10 @@ func (h *Handler) tableByParam(c *gin.Context) (*Table, bool) {
 
 // tableInfo 是一张桌子的公开概况。
 type tableInfo struct {
-	TableID  uint         `json:"table_id"`
+	TableID uint   `json:"table_id"`
+	Code    string `json:"code"`
+	// You 是取这份概况的人坐在几号位，没坐是 -1（观战）。
+	You      Seat         `json:"you"`
 	Phase    Phase        `json:"phase"`
 	Capacity int          `json:"capacity"`
 	Seats    int          `json:"seats"`
@@ -181,11 +209,14 @@ type tableInfo struct {
 	Players  []PlayerView `json:"players"`
 }
 
-// tableInfoOf 从观战视角取一份概况。观战视角里没有手牌，正好是这个接口要的。
-func tableInfoOf(table *Table) tableInfo {
+// tableInfoOf 用观战视角取一份概况，再把手牌之外的一切原样给出去。
+// 观战视角里没有手牌，正好是这两个接口要的；you 由调用方按自己的座位填。
+func tableInfoOf(table *Table, you Seat) tableInfo {
 	view := table.Snapshot(Spectator)
 	return tableInfo{
 		TableID:  view.TableID,
+		Code:     table.Code(),
+		You:      you,
 		Phase:    view.Phase,
 		Capacity: view.Capacity,
 		Seats:    view.Seats,
