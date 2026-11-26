@@ -455,6 +455,9 @@ func New(deps Deps) (*gin.Engine, error) {
 			auth.GET("/ddz/my-table", ddzRest.MyTable)
 			auth.GET("/ddz/tables/:id", ddzRest.Table)
 			auth.POST("/ddz/tables/:id/leave", ddzRest.LeaveTable)
+			// 改人数走 REST 是因为大厅没有 WS：在牌桌里那条走 WS 命令，
+			// 两条路最终都进 Table.SetCapacity，规则只写一遍。
+			auth.POST("/ddz/tables/:id/capacity", ddzRest.SetCapacity)
 			// 大厅的三块：谁能邀请、哪桌能围观、我收到了谁的邀请。
 			auth.GET("/ddz/online", ddzRest.Online)
 			auth.GET("/ddz/live", ddzRest.Live)

@@ -374,8 +374,11 @@ func TestTableChatDropsBlankText(t *testing.T) {
 // 其余用例都用 fireTurn 手动触发，只有这条走 time.AfterFunc 那条路：
 // 读秒与机器人思考都调到 5ms，让整局自己跑起来，顺便验证定时器回调
 // 与牌桌锁不会互相卡死。
+//
+// 用三人房两个人：第三位由机器人补上。两人房没有机器人，真人超时一律「不叫」，
+// 两家都不叫虽然会保底给第一家坐庄，但这里要验的是「机器人把牌打完」那条路。
 func TestTableRealTimerDrivesTheGame(t *testing.T) {
-	table, err := NewTable(2, 2, Options{
+	table, err := NewTable(2, 3, Options{
 		BidTimeout:  5 * time.Millisecond,
 		PlayTimeout: 5 * time.Millisecond,
 		BotDelay:    5 * time.Millisecond,
@@ -388,7 +391,6 @@ func TestTableRealTimerDrivesTheGame(t *testing.T) {
 
 	seatPlayers(t, table, 2)
 	readyAll(t, table)
-
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if table.Snapshot(0).Phase == PhaseSettled {

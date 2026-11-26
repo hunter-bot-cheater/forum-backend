@@ -24,6 +24,12 @@ var (
 	ErrChatTooFast    = errors.New("ddz: 说话太快了，歇一下")
 	ErrTableClosed    = errors.New("ddz: 牌桌已关闭")
 	ErrSpectatorFull  = errors.New("ddz: 观战人数已满")
+	// ErrNotHost 是「只有房主能改人数」。
+	ErrNotHost = errors.New("ddz: 只有房主能改人数")
+	// ErrSeatBusy 是「要缩到的座位数比在座的人还少」。
+	ErrSeatBusy = errors.New("ddz: 在座的人比目标人数多")
+	// ErrBadCapacity 是人数不在 2~4 之间。
+	ErrBadCapacity = errors.New("ddz: 一桌只能坐 2 到 4 个人")
 )
 
 // MaxWatchers 是一桌最多挂几个观战连接。
@@ -38,10 +44,10 @@ const MaxWatchers = 8
 // 所以房间容量封在 4。
 const MaxSeats = 4
 
-// MinTableSeats 是开局时至少凑成几人局。
+// MinTableSeats 是新建牌桌时的默认人数。
 //
-// 2 人房也按 3 人打：两个人各抽 26 张，没有队友也没有残局，AI 补一位才是能玩的
-// 斗地主。这也是用户明确要的「2 人时加个 AI 凑 3 人」。
+// 它不再决定开局人数：两人房就是两人单挑，三人房才凑三人。
+// 这个名字保留下来只因为 REST 层要用一个默认值（不带 seats 字段时按 3 人开）。
 const MinTableSeats = 3
 
 // Phase 是牌桌所处的阶段。
@@ -126,10 +132,13 @@ type Table struct {
 	// rng 只在锁里用，所以不担心并发。种子固定则整桌可复盘。
 	rng *rand.Rand
 
-	mu        sync.Mutex
-	phase     Phase
-	seats     int             // 本局实际人数（含补位的机器人），开局前为 0
-	players   []*player       // 长度固定 MaxSeats，capacity 之外的槽位不用
+	mu      sync.Mutex
+	phase   Phase
+	seats   int       // 本局实际人数（含补位的机器人），开局前为 0
+	players []*player // 长度固定 MaxSeats，capacity 之外的槽位不用
+	// hostID 是房主的账号。开桌的人先坐进来，之后只有他能改房间人数。
+	// 房主离开时把身份交给下一个还在座的人，见 leaveLocked。
+	hostID    uint
 	landlord  int             // 地主座位，没定出来时是 -1
 	base      int             // 地主叫出的底分
 	round     int             // 第几局，从 1 开始
@@ -151,8 +160,8 @@ type Table struct {
 
 // NewTable 创建一张牌桌。capacity 是房间能坐几个真人（2~4）。
 //
-// 开局时的实际人数是 capacity 向上取到 MinTableSeats，缺的位置由机器人补，
-// 所以 2 人房是 3 人局、3 人房是 3 人局、4 人房是 4 人局。
+// 开局时的实际人数就等于容量：两人房是单挑（各 17 张、底牌 3 张），
+// 三人房与四人房在人数不足时由机器人补位凑成整桌。
 func NewTable(id uint, capacity int, opts Options) (*Table, error) {
 	if capacity < 2 || capacity > MaxSeats {
 		return nil, fmt.Errorf("ddz: 牌桌容量必须在 2~%d 之间，收到 %d", MaxSeats, capacity)
@@ -187,7 +196,94 @@ func NewTable(id uint, capacity int, opts Options) (*Table, error) {
 func (t *Table) ID() uint { return t.id }
 
 // Capacity 返回房间能坐几个真人。
-func (t *Table) Capacity() int { return t.capacity }
+func (t *Table) Capacity() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.capacity
+}
+
+// SetHost 指定房主。建桌接口在占座之后调用一次。
+func (t *Table) SetHost(userID uint) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.hostID = userID
+}
+
+// HostID 返回房主账号，没有房主时为 0。用例与 REST 层读它做提示。
+func (t *Table) HostID() uint {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.hostID
+}
+
+// IsHost 判断这个座位是不是房主。REST 层按「我坐的位置」问它。
+func (t *Table) IsHost(seat Seat) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.hostLocked(seat)
+}
+
+// hostLocked 判断这个座位是不是房主。调用方必须持有 t.mu。
+//
+// 观战（seat<0）、空位、机器人都不算：机器人没法点按钮，
+// 让一个机器人的座位占着房主身份，等于这桌再也没人能改人数。
+func (t *Table) hostLocked(seat Seat) bool {
+	if seat < 0 || int(seat) >= len(t.players) {
+		return false
+	}
+	p := t.players[seat]
+	return p != nil && !p.bot && p.userID != 0 && p.userID == t.hostID
+}
+
+// nextHostLocked 找下一个可以当房主的人：第一个还坐着的真人。
+// 一个人都不剩时返回 0，桌子会被回收，不需要新房东。
+func (t *Table) nextHostLocked() uint {
+	for _, p := range t.players {
+		if p != nil && !p.bot && p.userID != 0 {
+			return p.userID
+		}
+	}
+	return 0
+}
+
+// SetCapacity 改房间能坐几个人。只有房主、只有准备阶段能做。
+//
+// 目标人数不能小于当前在座人数——把已经在等的人挤出去不是「改人数」，
+// 那是请人离开。除此之外还要保证没有哪个已坐的座位落在新容量之外：
+// 有人中途退出时座位会留下空洞，光比人数会漏掉「3 号位有人、容量改成 2」。
+func (t *Table) SetCapacity(seat Seat, capacity int) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.closed {
+		return ErrTableClosed
+	}
+	if !t.seatedLocked(seat) {
+		return ErrNotSeated
+	}
+	if t.phase != PhaseWaiting {
+		return ErrNotWaiting
+	}
+	if !t.hostLocked(seat) {
+		return ErrNotHost
+	}
+	if capacity < 2 || capacity > MaxSeats {
+		return ErrBadCapacity
+	}
+	if capacity == t.capacity {
+		return nil
+	}
+
+	for index := capacity; index < len(t.players); index++ {
+		if t.players[index] != nil {
+			return ErrSeatBusy
+		}
+	}
+
+	t.capacity = capacity
+	t.broadcastLocked()
+	return nil
+}
 
 // Code 返回六位房号。房号建桌时就定死了，见 Table.code 的说明。
 func (t *Table) Code() string { return t.code }
@@ -303,7 +399,13 @@ func (t *Table) Leave(seat Seat) error {
 	}
 
 	if t.phase == PhaseWaiting {
+		leaving := t.userIDOfLocked(seat)
 		t.players[seat] = nil
+		// 房主走了就把身份交给还在的人：不然这桌再也没人能改人数，
+		// 而剩下的人明明还坐在这儿。
+		if leaving != 0 && leaving == t.hostID {
+			t.hostID = t.nextHostLocked()
+		}
 		t.broadcastLocked()
 		return nil
 	}
@@ -313,6 +415,10 @@ func (t *Table) Leave(seat Seat) error {
 	p.nickname = botName(int(seat))
 	p.ready = true
 	p.conn = nil
+	// 开局之后座位交给了机器人，房主身份不能跟着机器人走，换下一个真人。
+	if p.userID != 0 && p.userID == t.hostID {
+		t.hostID = t.nextHostLocked()
+	}
 	// 可能正好轮到他，换成机器人之后读秒也要换成机器人思考。
 	t.scheduleLocked()
 	t.broadcastLocked()
@@ -569,6 +675,17 @@ func (t *Table) seatedLocked(seat Seat) bool {
 	return seat >= 0 && int(seat) < len(t.players) && t.players[seat] != nil
 }
 
+// userIDOfLocked 返回这个座位上那个人的账号，空位或机器人返回 0。
+func (t *Table) userIDOfLocked(seat Seat) uint {
+	if !t.seatedLocked(seat) {
+		return 0
+	}
+	if t.players[seat].bot {
+		return 0
+	}
+	return t.players[seat].userID
+}
+
 // maybeStartLocked 在「所有在座真人都已准备」时开局。调用方是 Ready，
 // 那里已经挡掉了非准备阶段，这里不再重复判。
 //
@@ -592,11 +709,13 @@ func (t *Table) maybeStartLocked() error {
 }
 
 // startLocked 补齐机器人并发出第一局。
+//
+// 座位数就等于房间容量：两人房就是两人单挑（各 17 张、底牌 3 张、余 17 张作废），
+// 三人房里只有两个人时补一个机器人凑成标准局，四人房缺几个补几个。
+// 两人房不补位是改过的规则——原来为了凑标准局把两人房也补成三人，
+// 结果是「明明写着 2 人房，桌上却坐着机器人」。
 func (t *Table) startLocked() error {
 	t.seats = t.capacity
-	if t.seats < MinTableSeats {
-		t.seats = MinTableSeats
-	}
 	for seat := 0; seat < t.seats; seat++ {
 		if t.players[seat] == nil {
 			t.players[seat] = &player{

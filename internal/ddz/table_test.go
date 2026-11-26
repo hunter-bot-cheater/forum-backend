@@ -209,8 +209,8 @@ func finishWithHints(t *testing.T, table *Table) View {
 	return View{}
 }
 
-// TestTableFillsBotsToThree 2 人房按 3 人开局，缺的位置由机器人补。
-func TestTableFillsBotsToThree(t *testing.T) {
+// TestTableTwoSeatRoomIsHeadsUp 两人房就是两个人单挑：不补机器人，各 17 张。
+func TestTableTwoSeatRoomIsHeadsUp(t *testing.T) {
 	table := newTestTable(t, 2)
 	seatPlayers(t, table, 2)
 	readyAll(t, table)
@@ -219,20 +219,57 @@ func TestTableFillsBotsToThree(t *testing.T) {
 	if view.Phase != PhaseBidding {
 		t.Fatalf("两个人准备好之后应当进入叫地主，实际 %s", view.Phase)
 	}
-	if view.Seats != MinTableSeats {
-		t.Fatalf("2 人房应当按 %d 人开局，实际 %d 人", MinTableSeats, view.Seats)
+	if view.Seats != 2 {
+		t.Fatalf("两人房应当 2 人开局，实际 %d 人", view.Seats)
 	}
-	if len(view.Players) != MinTableSeats {
-		t.Fatalf("快照应当有 %d 个座位，实际 %d 个", MinTableSeats, len(view.Players))
+	if len(view.Players) != 2 {
+		t.Fatalf("快照应当有 2 个座位，实际 %d 个", len(view.Players))
 	}
-	if !view.Players[2].Bot {
-		t.Fatal("第三个座位应当由机器人补上")
+	for seat, p := range view.Players {
+		if p.Bot {
+			t.Fatalf("%d 号位不该是机器人：两人房没有补位", seat)
+		}
 	}
 	if len(view.Hand) != 17 {
-		t.Fatalf("3 人局每人 17 张，实际 %d 张", len(view.Hand))
+		t.Fatalf("两人局每人 17 张，实际 %d 张", len(view.Hand))
 	}
 	if len(view.Bottom) != 0 {
 		t.Fatalf("叫地主结束前不该下发底牌，实际 %d 张", len(view.Bottom))
+	}
+}
+
+// TestTableHeadsUpSettles 两人局能从发牌走到结算：地主 20 张、只算两份得失。
+func TestTableHeadsUpSettles(t *testing.T) {
+	table := newTestTable(t, 2)
+	seatPlayers(t, table, 2)
+	readyAll(t, table)
+
+	landlord := Seat(table.Snapshot(0).Bidding.Current)
+	bidToLandlord(t, table, landlord, engine.MaxBid)
+
+	view := table.Snapshot(landlord)
+	if view.Phase != PhasePlaying {
+		t.Fatalf("叫完地主应当进入出牌，实际 %s", view.Phase)
+	}
+	if got := len(view.Hand); got != 20 {
+		t.Fatalf("地主应当 17+3 共 20 张，实际 %d", got)
+	}
+	if len(view.Bottom) != 3 {
+		t.Fatalf("底牌应当 3 张，实际 %d", len(view.Bottom))
+	}
+
+	view = finishWithHints(t, table)
+	if len(view.Settlement.Changes) != 2 {
+		t.Fatalf("两人局只该有两份得失，实际 %d", len(view.Settlement.Changes))
+	}
+	if sum := view.Settlement.Changes[0] + view.Settlement.Changes[1]; sum != 0 {
+		t.Fatalf("得失加起来应当是 0，实际 %d", sum)
+	}
+	if got := view.Settlement.Winner; got != int(landlord) && got != 1-int(landlord) {
+		t.Fatalf("赢家只能是这两家之一，实际 %d", got)
+	}
+	if view.Settlement.LandlordWin != (view.Settlement.Winner == int(landlord)) {
+		t.Fatal("地主赢的标志应当与赢家是谁一致")
 	}
 }
 
@@ -511,8 +548,10 @@ func TestTableTimeoutHandlesBothSides(t *testing.T) {
 }
 
 // TestTableBotSeatFinishesGame 机器人补位之后能把整局打完。
+//
+// 补位只发生在三人及以上的房间：两人房是单挑，空着的那个人不能拿机器人顶。
 func TestTableBotSeatFinishesGame(t *testing.T) {
-	table := newTestTable(t, 2)
+	table := newTestTable(t, 3)
 	seatPlayers(t, table, 2)
 	readyAll(t, table)
 
@@ -532,6 +571,116 @@ func TestTableBotSeatFinishesGame(t *testing.T) {
 	}
 	if view.Settlement.Changes[2] == 0 {
 		t.Fatalf("机器人参与了这一局，得失不该是 0（%v）", view.Settlement.Changes)
+	}
+}
+
+// TestTableSetCapacityByHost 只有房主能改人数；改大改小都行，但不能小到在座的人坐不下。
+func TestTableSetCapacityByHost(t *testing.T) {
+	table := newTestTable(t, 3)
+	table.SetHost(1)
+	seatPlayers(t, table, 3)
+
+	// 不是房主：二号位的人点不动。
+	if err := table.SetCapacity(1, 4); !errors.Is(err, ErrNotHost) {
+		t.Fatalf("非房主改人数应当被拒，实际 %v", err)
+	}
+	if got := table.Snapshot(0).Capacity; got != 3 {
+		t.Fatalf("被拒之后容量不该变，实际 %d", got)
+	}
+
+	// 房主改到 4 人：多出来的座位先空着，等人进来。
+	if err := table.SetCapacity(0, 4); err != nil {
+		t.Fatalf("房主改成 4 人失败：%v", err)
+	}
+	view := table.Snapshot(0)
+	if view.Capacity != 4 {
+		t.Fatalf("容量应当变成 4，实际 %d", view.Capacity)
+	}
+	// 座位图要跟着变长，否则大厅里的「2/4 人」会显示成「2/3 人」。
+	if len(view.Players) != 4 {
+		t.Fatalf("改到 4 人之后快照应当有 4 个座位，实际 %d", len(view.Players))
+	}
+	if !view.Host {
+		t.Fatal("房主自己那份快照里 Host 应当是 true")
+	}
+	if other := table.Snapshot(1); other.Host {
+		t.Fatal("别人的快照里 Host 不该是 true")
+	}
+
+	// 已经坐着 3 个人，不能缩到 2 人。
+	if err := table.SetCapacity(0, 2); !errors.Is(err, ErrSeatBusy) {
+		t.Fatalf("在座 3 人缩到 2 人应当被拒，实际 %v", err)
+	}
+
+	// 越界的人数直接拒。
+	for _, capacity := range []int{1, 5, 0, -1} {
+		if err := table.SetCapacity(0, capacity); !errors.Is(err, ErrBadCapacity) {
+			t.Fatalf("改成 %d 人应当被拒，实际 %v", capacity, err)
+		}
+	}
+
+	// 缩到正好等于在座人数是允许的：3 个人坐 3 个位子。
+	if err := table.SetCapacity(0, 3); err != nil {
+		t.Fatalf("缩回 3 人失败：%v", err)
+	}
+	if got := table.Capacity(); got != 3 {
+		t.Fatalf("容量应当回到 3，实际 %d", got)
+	}
+}
+
+// TestTableSetCapacityKeepsSeatedPlayers 中间有人退出去留下空洞时，
+// 不能把「容量改到只剩前面几个位子」当成合法——那会把 3 号位的人挤出去。
+func TestTableSetCapacityKeepsSeatedPlayers(t *testing.T) {
+	table := newTestTable(t, 3)
+	table.SetHost(1)
+	seatPlayers(t, table, 3)
+
+	// 二号位的人走了，三号位还在。
+	if err := table.Leave(1); err != nil {
+		t.Fatalf("二号位离开失败：%v", err)
+	}
+	if err := table.SetCapacity(0, 2); !errors.Is(err, ErrSeatBusy) {
+		t.Fatalf("3 号位还有人，缩到 2 人应当被拒，实际 %v", err)
+	}
+
+	// 三号位也走了，就能缩到 2 人。
+	if err := table.Leave(2); err != nil {
+		t.Fatalf("三号位离开失败：%v", err)
+	}
+	if err := table.SetCapacity(0, 2); err != nil {
+		t.Fatalf("只剩一个人时缩到 2 人应当成功，实际 %v", err)
+	}
+}
+
+// TestTableSetCapacityOnlyInWaiting 开局之后不能改人数：牌已经按人数发完了。
+func TestTableSetCapacityOnlyInWaiting(t *testing.T) {
+	table := newTestTable(t, 3)
+	table.SetHost(1)
+	seatPlayers(t, table, 3)
+	readyAll(t, table)
+
+	if err := table.SetCapacity(0, 4); !errors.Is(err, ErrNotWaiting) {
+		t.Fatalf("叫地主阶段改人数应当被拒，实际 %v", err)
+	}
+}
+
+// TestTableHostHandsOverOnLeave 房主离开后，房主身份交给还在座的人。
+func TestTableHostHandsOverOnLeave(t *testing.T) {
+	table := newTestTable(t, 3)
+	table.SetHost(1)
+	seatPlayers(t, table, 3)
+
+	if err := table.Leave(0); err != nil {
+		t.Fatalf("房主离开失败：%v", err)
+	}
+	if got := table.HostID(); got != 2 {
+		t.Fatalf("房主应当交给二号位（账号 2），实际 %d", got)
+	}
+	if table.Snapshot(0).Host {
+		t.Fatal("座位空着的人不该被当成房主")
+	}
+	if !table.Snapshot(1).Host {
+		t.Fatal("接手的人自己那份快照里 Host 应当是 true")
 	}
 }
 

@@ -91,4 +91,10 @@ export class DdzSocket extends ReconnectingSocket<DdzDownMessage> {
   hint(): number {
     return this.send('hint', {})
   }
+
+  // capacity 改房间人数。只有房主、准备阶段有效，服务端会按在座人数再做一次校验，
+  // 前端把按钮禁掉只是少一次往返，规则不靠它。
+  capacity(seats: number): number {
+    return this.send('capacity', { capacity: seats })
+  }
 }

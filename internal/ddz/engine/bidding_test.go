@@ -121,6 +121,40 @@ func TestBiddingAllPassRedeals(t *testing.T) {
 	}
 }
 
+// TestBiddingTwoPlayersAllPassFallsBack 两人局都不叫时不流局：第一家被算成地主。
+//
+// 单挑只有两个人，重发一轮大概率还是没人叫，会一直空转；通行的二人斗地主
+// 规则就是「都不叫则由第一家做地主」。
+func TestBiddingTwoPlayersAllPassFallsBack(t *testing.T) {
+	b := mustBidding(t, 2, 1)
+
+	for _, seat := range []int{1, 0} {
+		if err := b.Bid(seat, 0); err != nil {
+			t.Fatalf("%d 号位不叫失败：%v", seat, err)
+		}
+	}
+	if !b.Over() {
+		t.Fatal("两家都不叫也应当结束")
+	}
+	if b.Redeal() {
+		t.Fatal("两人局不该流局")
+	}
+	seat, base, ok := b.Landlord()
+	if !ok {
+		t.Fatal("两人局都要有人坐庄")
+	}
+	if seat != 1 {
+		t.Fatalf("应当由第一家（1 号位）坐庄，实际 %d 号位", seat)
+	}
+	if base != 1 {
+		t.Fatalf("保底底分应当是 1，实际 %d", base)
+	}
+	// 快照也要自洽：第一家的叫分记成 1，否则界面上会出现「没人叫分却有地主」。
+	if got := b.Snapshot().Bids[1]; got != 1 {
+		t.Fatalf("坐庄那家的叫分应当记成 1，实际 %d", got)
+	}
+}
+
 // TestBiddingRejectsInvalidBids 分值范围与「必须加价」：等分、降分、超出上限、
 // 负数都要拒绝，且拒绝之后状态机还在原座位等人叫。
 func TestBiddingRejectsInvalidBids(t *testing.T) {

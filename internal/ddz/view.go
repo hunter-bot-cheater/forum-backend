@@ -21,7 +21,10 @@ type View struct {
 	// Seats 是本局实际人数（含机器人补位），准备阶段为 0。
 	Seats int `json:"seats"`
 	// You 是取这份快照的人坐在几号位，观战为 -1。
-	You     Seat         `json:"you"`
+	You Seat `json:"you"`
+	// Host 表示取这份快照的人是不是房主。改人数只有房主能做，前端据此决定
+	// 顶栏那几个按钮是能点还是灰的。
+	Host    bool         `json:"host"`
 	Round   int          `json:"round"`
 	Players []PlayerView `json:"players"`
 
@@ -67,8 +70,8 @@ type ChatView struct {
 
 // viewLocked 组装 seat 视角的快照。调用方必须持有 t.mu。
 func (t *Table) viewLocked(seat Seat) View {
-	// 2 人房开局会补到 3 人，槽位数取两者大的那个：
-	// 准备阶段按房间容量画空位，开局之后按实际人数画完整一桌。
+	// 槽位数取房间容量与实际人数的较大者：准备阶段按容量画空位，
+	// 三/四人的房间开局补了机器人之后，实际人数就是容量，两者一致。
 	slots := t.capacity
 	if t.seats > slots {
 		slots = t.seats
@@ -85,6 +88,7 @@ func (t *Table) viewLocked(seat Seat) View {
 		Capacity: t.capacity,
 		Seats:    t.seats,
 		You:      seat,
+		Host:     t.hostLocked(seat),
 		Round:    t.round,
 		Players:  players,
 	}

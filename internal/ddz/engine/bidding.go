@@ -96,10 +96,19 @@ func (b *Bidding) Bid(seat, score int) error {
 		b.over = true
 		return nil
 	}
-	// 一轮叫完：有人喊过分就由最高分者坐庄，一个都没喊则流局。
+	// 一轮叫完：有人喊过分就由最高分者坐庄。
 	if b.called == b.seats {
 		b.over = true
 		if b.highest == 0 {
+			// 两人局没人叫时不流局：单挑只有两个人，重发一轮大概率还是没人叫，
+			// 会一直空转。通行的二人斗地主规则是「都不叫则由第一家叫的人做地主」，
+			// 底分按 1 分算。
+			if b.seats == TwoPlayerSeats {
+				b.highest = 1
+				b.best = b.first
+				b.bids[b.first] = 1
+				return nil
+			}
 			b.redeal = true
 		}
 		return nil

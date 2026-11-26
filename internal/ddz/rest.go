@@ -2,6 +2,7 @@ package ddz
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -34,6 +35,10 @@ type tableResp struct {
 	TableID  uint   `json:"table_id"`
 	Code     string `json:"code"`
 	Capacity int    `json:"capacity"`
+	// You 是调用者坐在几号位，观战为 -1。大厅拿它判断「这张卡是不是我坐的」。
+	You Seat `json:"you"`
+	// Host 表示调用者是不是房主，决定人数标签能不能点。
+	Host bool `json:"host"`
 }
 
 // CreateTable 建一张新牌桌。
@@ -77,18 +82,65 @@ func (h *Handler) CreateTable(c *gin.Context) {
 	// 占座之前先把他从别的牌桌上摘掉：一个人只能坐一桌，否则旧桌会一直挂着
 	// 一个再也不会动的人——大厅里看着「有人在等」，别人进去还得陪他干等。
 	h.detachOtherTables(c, userID, table.ID())
-	if _, err := table.Join(userID, h.nickname(c.Request.Context(), userID), nil); err != nil {
+	seat, err := table.Join(userID, h.nickname(c.Request.Context(), userID), nil)
+	if err != nil {
 		h.manager.Remove(table.ID())
 		response.Error(c, http.StatusBadRequest, "开桌失败，稍后再试")
 		return
 	}
+	// 开桌的人就是房主：改人数只有他能做，见 Table.SetCapacity。
+	table.SetHost(userID)
 
-	response.OK(c, tableResp{TableID: table.ID(), Code: code, Capacity: table.Capacity()})
+	response.OK(c, tableResp{TableID: table.ID(), Code: code, Capacity: table.Capacity(), You: seat, Host: true})
+}
+
+// SetCapacity 改房间能坐几个人。大厅里点那几个人数标签走这条路。
+//
+// 规则与牌桌里的那条命令完全一致（都在 Table.SetCapacity 里）：只有房主、
+// 只有准备阶段、目标人数不能比在座的人还少。大厅没有 WS，所以必须有一条 REST。
+func (h *Handler) SetCapacity(c *gin.Context) {
+	userID, ok := httputil.CurrentUserID(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+
+	table, ok := h.tableByParam(c)
+	if !ok {
+		return
+	}
+
+	var payload struct {
+		Capacity int `json:"capacity"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		response.Error(c, http.StatusBadRequest, "参数格式不对")
+		return
+	}
+
+	seat := seatOf(table, userID)
+	if seat == Spectator {
+		response.Error(c, http.StatusForbidden, "你不在这一桌")
+		return
+	}
+	if err := table.SetCapacity(seat, payload.Capacity); err != nil {
+		// 409 是「现在不能改」：人数不够、不是房主、不在准备阶段都属于这一类，
+		// 客户端拿到 message 直接显示，不需要再分支。
+		status := http.StatusConflict
+		if errors.Is(err, ErrBadCapacity) {
+			status = http.StatusBadRequest
+		}
+		response.Error(c, status, messageOf(err))
+		return
+	}
+
+	response.OK(c, tableResp{TableID: table.ID(), Code: table.Code(), Capacity: table.Capacity(), You: seat, Host: true})
 }
 
 // JoinTable 按房号找到牌桌。前端拿到 table_id 后再连 WS，坐下还是观战由 WS 决定。
 func (h *Handler) JoinTable(c *gin.Context) {
-	if _, ok := httputil.CurrentUserID(c); !ok {
+	userID, ok := httputil.CurrentUserID(c)
+	if !ok {
 		response.Error(c, http.StatusUnauthorized, "未登录")
 		return
 	}
@@ -108,7 +160,15 @@ func (h *Handler) JoinTable(c *gin.Context) {
 		return
 	}
 
-	response.OK(c, tableResp{TableID: table.ID(), Code: payload.Code, Capacity: table.Capacity()})
+	// 这一步还没坐下（坐下在连上 WS 之后），所以 You 只按「本来坐没坐」填，
+	// 房主判断则直接比账号。
+	response.OK(c, tableResp{
+		TableID:  table.ID(),
+		Code:     payload.Code,
+		Capacity: table.Capacity(),
+		You:      seatOf(table, userID),
+		Host:     table.HostID() == userID,
+	})
 }
 
 // MyTable 返回「我此刻坐着的那张牌桌」，没坐就返回 null。
@@ -201,12 +261,14 @@ type tableInfo struct {
 	TableID uint   `json:"table_id"`
 	Code    string `json:"code"`
 	// You 是取这份概况的人坐在几号位，没坐是 -1（观战）。
-	You      Seat         `json:"you"`
-	Phase    Phase        `json:"phase"`
-	Capacity int          `json:"capacity"`
-	Seats    int          `json:"seats"`
-	Round    int          `json:"round"`
-	Players  []PlayerView `json:"players"`
+	You      Seat  `json:"you"`
+	Phase    Phase `json:"phase"`
+	Capacity int   `json:"capacity"`
+	Seats    int   `json:"seats"`
+	Round    int   `json:"round"`
+	// Host 表示取这份概况的人是不是房主。
+	Host    bool         `json:"host"`
+	Players []PlayerView `json:"players"`
 }
 
 // tableInfoOf 用观战视角取一份概况，再把手牌之外的一切原样给出去。
@@ -221,6 +283,7 @@ func tableInfoOf(table *Table, you Seat) tableInfo {
 		Capacity: view.Capacity,
 		Seats:    view.Seats,
 		Round:    view.Round,
+		Host:     table.IsHost(you),
 		Players:  view.Players,
 	}
 }

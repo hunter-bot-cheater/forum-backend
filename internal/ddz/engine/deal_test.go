@@ -7,19 +7,21 @@ import (
 )
 
 // TestDistributeCounts 钉住每种人数下的手牌与底牌张数。
-// 这几组数字来自 ratel-online 的发牌公式（见 NOTICE），改公式会让它们全红。
+// 三人及以上来自 ratel-online 的发牌公式（见 NOTICE），改公式会让它们全红；
+// 两人局是单挑的另一套发法（见 Distribute 的注释）。
 func TestDistributeCounts(t *testing.T) {
 	cases := []struct {
 		players int
 		perHand int
 		bottom  int
-		decks   int
+		// dealt 是实际会发出去的张数：两人局有 17 张废牌，所以不是整副。
+		dealt int
 	}{
-		{players: 2, perHand: 26, bottom: 2, decks: 1},
-		{players: 3, perHand: 17, bottom: 3, decks: 1},
-		{players: 4, perHand: 25, bottom: 8, decks: 2},
-		{players: 5, perHand: 20, bottom: 8, decks: 2},
-		{players: 6, perHand: 16, bottom: 12, decks: 2},
+		{players: 2, perHand: 17, bottom: 3, dealt: 37},
+		{players: 3, perHand: 17, bottom: 3, dealt: 54},
+		{players: 4, perHand: 25, bottom: 8, dealt: 108},
+		{players: 5, perHand: 20, bottom: 8, dealt: 108},
+		{players: 6, perHand: 16, bottom: 12, dealt: 108},
 	}
 
 	for _, c := range cases {
@@ -40,14 +42,63 @@ func TestDistributeCounts(t *testing.T) {
 			t.Fatalf("%d 人局底牌应当 %d 张，实际 %d", c.players, c.bottom, len(bottom))
 		}
 
-		// 牌一张都不能多不能少：手牌 + 底牌 = 副牌数 × 54。
 		dealt := len(bottom)
 		for _, hand := range hands {
 			dealt += len(hand)
 		}
-		if want := 54 * c.decks; dealt != want {
-			t.Fatalf("%d 人局应当发出 %d 张，实际 %d", c.players, want, dealt)
+		if dealt != c.dealt {
+			t.Fatalf("%d 人局应当发出 %d 张，实际 %d", c.players, c.dealt, dealt)
 		}
+	}
+}
+
+// TestDistributeTwoPlayersWaste 确认两人局多出来的 17 张真的一张都没发出去。
+//
+// 一副牌 54 张，2×17+3 只用到 37 张。如果按旧公式算，双方会各拿 26 张，
+// 那就变成「没有任何废牌的单挑」，牌型密度完全不同。
+func TestDistributeTwoPlayersWaste(t *testing.T) {
+	hands, bottom, err := Distribute(2, rand.New(rand.NewSource(11)))
+	if err != nil {
+		t.Fatalf("两人局发牌失败：%v", err)
+	}
+	if len(hands) != 2 {
+		t.Fatalf("两人局应当两户，实际 %d", len(hands))
+	}
+	if len(hands[0]) != 17 || len(hands[1]) != 17 {
+		t.Fatalf("两家应当各 17 张，实际 %d / %d", len(hands[0]), len(hands[1]))
+	}
+	if len(bottom) != 3 {
+		t.Fatalf("底牌应当 3 张，实际 %d", len(bottom))
+	}
+
+	// 发出去的 37 张必须各不相同：一副牌里同一张牌不会有第二张。
+	deck := Deck(1)
+	used := make(map[Card]int, len(deck))
+	for _, hand := range hands {
+		for _, card := range hand {
+			used[card]++
+		}
+	}
+	for _, card := range bottom {
+		used[card]++
+	}
+	for card, count := range used {
+		if count > 1 {
+			t.Fatalf("%s 发了 %d 次", card, count)
+		}
+	}
+	if len(used) != 37 {
+		t.Fatalf("同一副牌里应当出现 37 张不同的牌，实际 %d", len(used))
+	}
+	// 剩下的 17 张就是废牌，谁手里都没有。
+	waste := 0
+	for _, card := range deck {
+		if used[card] == 0 {
+			waste++
+		}
+	}
+	if waste != 17 {
+		t.Fatalf("废牌应当 17 张，实际 %d", waste)
 	}
 }
 

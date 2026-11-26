@@ -235,13 +235,19 @@ describe('handLayout', () => {
 
   it('矮屏传了上限时，宽度与叠放间距一起收', () => {
     // 横屏手机：手牌区约 620 宽、6 张牌、上限 64。
-    // 间距必须是按 64 算的 38.4，不是按 88 算出来的 28.8——
+    // 间距必须是按 64 算的 33.3（露出 52%），不是按 88 算出来的——
     // 后者会让每张只露出二十几像素，整排缩成一小撮。
     const result = handLayout(6, 620, 64)
     expect(result.width).toBe(64)
     const step = result.width + result.margin
-    expect(step).toBeCloseTo(38.4, 1)
-    expect(result.width + 5 * step).toBeGreaterThan(250)
+    expect(step).toBeCloseTo(33.3, 1)
+    expect(result.width + 5 * step).toBeGreaterThan(200)
+  })
+
+  it('电脑上满手 20 张也要有大牌（宽度上百）', () => {
+    // 1280 视口去掉两侧留白约 1240。牌桌是看牌最多的界面，
+    // 20 张挤成 80 出头那种「小纸片」不行。
+    expect(handLayout(20, 1240, 118).width).toBeGreaterThanOrEqual(100)
   })
 
   it('矮屏上限下塞满 20 张，总宽仍然不出容器', () => {

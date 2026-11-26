@@ -35,6 +35,22 @@
       </div>
 
       <div class="dt__right">
+        <!-- 人数切换只在准备阶段、并且只有房主看得到：牌发下去之后人数就定死了，
+             给一个按不动的按钮只会让人以为是卡了。 -->
+        <div v-if="canSwitchSeats" class="dt__seats" role="group" aria-label="房间人数">
+          <button
+            v-for="option in SEAT_CHOICES"
+            :key="option"
+            class="dt__seat-btn"
+            :class="{ 'is-active': capacity === option }"
+            type="button"
+            :disabled="option < occupied"
+            :title="option < occupied ? '在座 ' + occupied + ' 人，不能再少' : '改成 ' + option + ' 人房'"
+            @click="onPickSeats(option)"
+          >
+            {{ option }} 人
+          </button>
+        </div>
         <!-- 全屏只在真支持的时候出现：iOS Safari 没有 requestFullscreen，
              给它一个点了没反应的按钮等于骗人（竖屏遮罩里另有一条说明）。 -->
         <button v-if="canFullscreen" class="dt__chatbtn" type="button" @click="toggleFullscreen">
@@ -271,7 +287,6 @@
           <DdzCard
             :card="card"
             :selected="selected.includes(i)"
-            :dim="selected.length > 0 && !selected.includes(i)"
             :style="{ '--dc-w': layout.width + 'px' }"
           />
         </div>
@@ -491,15 +506,16 @@ const compact = ref(false)
 //
 // compact 时上限降到 62：横屏手机扣掉顶栏、按钮与手牌区只剩一百多像素高，
 // 牌高是宽度的 1.4 倍，再大的牌放不下。
-// 上限必须从 handLayout 里进，否则间距按 104 算、宽度只有 62，
+// 上限必须从 handLayout 里进，否则间距按 118 算、宽度只有 64，
 // 每张只露出二十几像素，整排手牌缩成一小撮。
-// 上限 104 是桌面上的手感：这一排是整局里看得最多的东西，牌要大。
-const layout = computed(() => handLayout(hand.value.length, handWidth.value, compact.value ? 62 : 104))
+// 上限 118 是桌面上的手感：这一排是整局里看得最多的东西，牌要大。
+const layout = computed(() => handLayout(hand.value.length, handWidth.value, compact.value ? 64 : 118))
 
-// handBoxHeight 是手牌区的高度，跟着牌宽走（牌高 = 宽度 × 1.4）。
-// 选中抬起的那 0.32 倍不算进来：抬起来的牌溢到上面那排按钮处，
-// 那里本来就有空白，把它也算进去只会白白压扁中间的桌子。
-const handBoxHeight = computed(() => Math.round(layout.value.width * 1.4) + 12)
+// handBoxHeight 是手牌区的高度：牌高（宽度 × 1.4）加上选中抬起的那 0.32 倍。
+//
+// 抬起的高度必须算进来。原来只留 1.4 倍，选中的牌抬起来就顶进上面那排按钮，
+// 把「不要」遮掉半截——手牌区是这条列布局里唯一能让它伸进去的地方。
+const handBoxHeight = computed(() => Math.round(layout.value.width * 1.72) + 10)
 
 const chatOpen = ref(false)
 const chatText = ref('')
@@ -560,11 +576,50 @@ const seats = computed(() => {
   return current.capacity
 })
 
+// 顶栏那组人数按钮的候选值。与大厅共用同一套 2/3/4。
+const SEAT_CHOICES = [2, 3, 4]
+
+// capacity 是房间容量（不是本局人数）：改人数改的是它。
+const capacity = computed(() => view.value?.capacity ?? 0)
+
+// isHost 是「我是不是房主」。服务端在每个快照里带这个标记。
+const isHost = computed(() => view.value?.host === true)
+
+// occupied 是现在坐着几个人（含机器人）。人数不能改到比它更小。
+const occupied = computed(() => {
+  const current = view.value
+  if (!current) {
+    return 0
+  }
+  let count = 0
+  for (const player of current.players) {
+    if (player.user_id > 0 || player.bot) {
+      count += 1
+    }
+  }
+  return count
+})
+
+// canSwitchSeats：房主、并且还在等人。开局之后人数已经按旧容量发出去了，不给改。
+const canSwitchSeats = computed(() => isHost.value && phase.value === 'waiting')
+
+// onPickSeats 点人数按钮。比在座人数少的直接不发送，就地说明原因：
+// 服务端也会拒，但让玩家看着按钮点不动、没有任何解释，比一次往返更糟。
+function onPickSeats(target: number) {
+  if (target < occupied.value) {
+    showNotice('在座 ' + occupied.value + ' 人，不能再少')
+    return
+  }
+  if (target === capacity.value) {
+    return
+  }
+  socket?.capacity(target)
+}
+
 // bottomSlots 是顶栏画几张底牌。
 //
 // 叫地主结束前服务端不下发 bottom，但牌背的张数也应该与人数对得上：
-// 3 人一副牌 3 张、4 人两副牌 8 张（公式在 engine/deal.go）。
-// 2 人房开局会补到 3 人，所以 2 也按 3 张算。
+// 2 人与 3 人一副牌各 3 张、4 人两副牌 8 张（公式在 engine/deal.go）。
 const bottomSlots = computed(() => {
   if (bottomCards.value.length > 0) {
     return bottomCards.value.length
@@ -572,14 +627,13 @@ const bottomSlots = computed(() => {
   return seats.value >= 4 ? 8 : 3
 })
 
-// bottomWidth 是底牌的牌宽。顶栏不能跟着手牌一起放大：
-// 3 张 42 宽（翻开后点数看得清）刚好，8 张就得收到 28 并叠起来，
-// 否则会和两边的房号、聊天按钮挤在一起。
+// bottomWidth 是底牌的牌宽。三张的时候可以大方一点（电脑端要看清点数），
+// 八张就得收窄并叠起来，否则会和两边的房号、按钮挤在一起。
 const bottomWidth = computed(() => {
   if (compact.value) {
-    return 32
+    return 34
   }
-  return bottomSlots.value > 3 ? 28 : 46
+  return bottomSlots.value > 3 ? 34 : 58
 })
 
 // 座位在屏幕上的位置：自己在下，下家在右，上家在左，四人的对家在上。
@@ -1411,6 +1465,45 @@ onBeforeUnmount(() => {
   color: #ffe2a8;
 }
 
+/* 顶栏的人数切换：三颗小胶囊，与大厅那几个同款。
+   当前人数高亮，改不动的（比在座人数少）压暗并禁用。 */
+.dt__seats {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.dt__seat-btn {
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(244, 241, 230, 0.72);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dt__seat-btn:hover:not(:disabled) {
+  color: #ffe2a8;
+}
+
+.dt__seat-btn.is-active {
+  border-color: rgba(255, 214, 143, 0.7);
+  background: rgba(255, 214, 143, 0.16);
+  color: #ffe2a8;
+  font-weight: 600;
+}
+
+.dt__seat-btn:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
 /* 连接提示条：只在断线/重连时出现，正常时不占位。 */
 .dt__conn {
   flex: none;
@@ -1433,8 +1526,8 @@ onBeforeUnmount(() => {
   min-height: 0;
   padding: 0 12px;
   /* 出牌区唯一的缩放旋钮：牌宽。桌上打出来的牌要和手牌一样看得清，
-     矮屏整体收一档（见文末的横屏媒体查询）。 */
-  --dt-play-w: 60px;
+     电脑端给到 76，四个人的牌带也不会在桌心撞在一起。 */
+  --dt-play-w: 76px;
 }
 
 /* 桌布中央的椭圆。空场时中间是一大片绿，看不出「这是一张桌子」；
@@ -1463,14 +1556,19 @@ onBeforeUnmount(() => {
   z-index: 3;
 }
 
+/* 左右两家坐在两侧的中段，不再挤在顶栏下面：
+   四个人里只有对家该在顶上，左右两家跟着往上贴，整桌人会挤成一条横带，
+   下面那块桌面就空着没人。放到垂直中段之后，四个座位围着桌心成了一圈。 */
 .dt__cell--left {
-  top: 6%;
+  top: 50%;
   left: 8px;
+  transform: translateY(-50%);
 }
 
 .dt__cell--right {
-  top: 6%;
+  top: 50%;
   right: 8px;
+  transform: translateY(-50%);
 }
 
 /* 对家坐在正中上方，他的牌挂在中间偏上（见 .dt__play--top）。 */
@@ -1490,16 +1588,17 @@ onBeforeUnmount(() => {
 }
 
 /* 左右两家：各占半屏的正中（也就是屏宽的 25% 与 75%），
-   纵向压在座位下方那一带。贴着屏幕边的话牌离人太远、离桌心也太远。 */
+   纵向压在座位上方那一带。座位下移到中段之后，牌带跟着提到 24%：
+   再低就压到头像与名字上，牌从人头顶飞出去也不像「打出来」的。 */
 .dt__play--left {
-  top: 28%;
+  top: 24%;
   left: 2%;
   width: 46%;
   justify-content: center;
 }
 
 .dt__play--right {
-  top: 28%;
+  top: 24%;
   right: 2%;
   width: 46%;
   justify-content: center;
@@ -1650,6 +1749,9 @@ onBeforeUnmount(() => {
    它们不参与这一行的排布，也就不会把按钮挤偏。 */
 .dt__actions {
   position: relative;
+  /* 压在手牌之上：手牌的选中态会把牌抬起来，手牌区的高度已经为它留了位置，
+     这一行再高一层是兜底——按钮永远不该被一张牌盖住。 */
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2114,52 +2216,61 @@ onBeforeUnmount(() => {
   }
 
   .dt__arena {
-    --dt-play-w: 40px;
+    --dt-play-w: 44px;
     padding: 0 8px;
   }
 
   /* 四人局：中间要同时放对家与自己两手牌，牌再小一档才塞得下。 */
   .dt__arena.is-quad {
-    --dt-play-w: 30px;
+    --dt-play-w: 34px;
   }
 
+  /* 顶栏在这一档要同时放房号、底牌、人数胶囊与两颗按钮，收一档才不换行。 */
+  .dt__seats {
+    gap: 2px;
+    margin-right: 0;
+  }
+
+  .dt__seat-btn {
+    padding: 2px 7px;
+    font-size: 12px;
+  }
+
+  /* 横屏（手机横过来）没有纵向余量：左右两家还贴回顶栏，
+     要一起把基础样式里的垂直居中抵消掉，否则会被抬上去半截。 */
   .dt__cell--left,
   .dt__cell--right {
     top: 2%;
+    transform: none;
   }
 
   .dt__cell--top {
     top: 0;
   }
 
+  /* 横屏只收尺寸，不再给自己单独设更小的头像：三个人的头像要一样大，
+     尺寸统一由这一处控制。 */
   .dt__arena :deep(.ds__avatar) {
-    width: 38px;
-    height: 38px;
-    font-size: 16px;
-  }
-
-  .dt__arena :deep(.ds.is-me .ds__avatar) {
-    width: 30px;
-    height: 30px;
-    font-size: 13px;
+    width: 44px;
+    height: 44px;
+    font-size: 19px;
   }
 
   .dt__arena :deep(.ds__count) {
-    width: 22px;
-    height: 30px;
-    font-size: 15px;
+    width: 26px;
+    height: 36px;
+    font-size: 16px;
+  }
+
+  .dt__arena :deep(.ds__top) {
+    gap: 8px;
   }
 
   .dt__arena :deep(.ds__name) {
-    font-size: 11px;
+    font-size: 12px;
   }
 
-  /* 座位收小之后出牌整体往上提一点，两边不会撞在一起。 */
-  .dt__play--left,
-  .dt__play--right {
-    top: 24%;
-  }
-
+  /* 左右两家的牌带基础样式就是 24%，这里不用再提一次。 */
   .dt__mid {
     top: 52%;
     gap: 3px;
@@ -2169,15 +2280,15 @@ onBeforeUnmount(() => {
      对家座位再收小一圈（它后面还要挂一手牌），
      36% 与 58% 是量出来的：844×390 下两条牌带各 1.4×30 高，正好不打架。 */
   .dt__arena.is-quad :deep(.ds__avatar) {
-    width: 32px;
-    height: 32px;
-    font-size: 14px;
+    width: 38px;
+    height: 38px;
+    font-size: 16px;
   }
 
   .dt__arena.is-quad :deep(.ds__count) {
-    width: 20px;
-    height: 28px;
-    font-size: 13px;
+    width: 24px;
+    height: 32px;
+    font-size: 14px;
   }
 
   .dt__arena.is-quad :deep(.ds__name) {

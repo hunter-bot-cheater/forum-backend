@@ -189,16 +189,16 @@ export function seatSlots(you: number, seats: number): { left: number; top: numb
 // handLayout 算手牌该多宽、每张往左压多少。
 //
 // 20 张牌在手机上必须叠得很紧：固定宽度要么溢出屏幕，要么整排被压成一条缝。
-// 先按「每张露出 60%」算理想宽度，再用实际可用宽度反推每张能露出多少，
+// 先按「每张露出 52%」算理想宽度，再用实际可用宽度反推每张能露出多少，
 // 实在挤不下继续压到 9px——宁可只露一条边，也不能让牌跑出容器。
 //
-// 上限 88 是桌面上的手感：再大一排 20 张就要横向滚动，
-// 再小则与「牌桌上的牌应该看得清点数」相冲。
+// 52% 是电脑上量出来的：露得再少（60%）时同样的宽度下牌会显得又小又挤，
+// 点数在角上、露一半就够认，剩下的宽度让给牌面本身。
 //
-// maxWidth 给矮屏用（横屏手机手牌区只有一百出头高，牌高是宽度的 1.4 倍、
-// 选中还要再抬 0.22 倍，88 宽的牌连牌带抬起根本放不下）。
-// 这个上限必须从这里进，不能在外面把宽度改小：叠放间距是按上限算出来的，
-// 宽度改小、间距不动的话每张只露出二十几像素，整排会缩成一小撮。
+// 上限 88 是默认值；牌桌页会按设备给 118（电脑）或 64（横屏手机）。
+//
+// maxWidth 这个上限必须从这里进，不能在外面把宽度改小：叠放间距是按上限
+// 算出来的，宽度改小、间距不动的话每张只露出二十几像素，整排会缩成一小撮。
 //
 // 返回的 margin 是负数（往左压）。n 张总宽 = width + (n-1) * (width + margin)。
 export function handLayout(
@@ -211,13 +211,15 @@ export function handLayout(
     return { width: cap, margin: 0 }
   }
   const room = available > 0 ? available : 320
-  const ideal = room / (1 + (total - 1) * 0.6)
+  // 每张露出的比例：理想宽度与最终步长都用它，两边必须一致。
+  const reveal = 0.52
+  const ideal = room / (1 + (total - 1) * reveal)
   const width = Math.round(Math.max(26, Math.min(cap, ideal)))
   if (total === 1) {
     return { width, margin: 0 }
   }
   const fitStep = (room - width) / (total - 1)
-  const step = Math.max(9, Math.min(width * 0.6, fitStep))
+  const step = Math.max(9, Math.min(width * reveal, fitStep))
   // 保留一位小数：整数化之后 20 张牌会累计出十几像素的偏差。
   return { width, margin: -Math.round((width - step) * 10) / 10 }
 }

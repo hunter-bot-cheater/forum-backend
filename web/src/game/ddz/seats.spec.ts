@@ -34,6 +34,7 @@ function table(patch: Partial<DdzMyTable>): DdzMyTable {
     capacity: 3,
     seats: 0,
     round: 0,
+    host: true,
     players: [],
     ...patch,
   }

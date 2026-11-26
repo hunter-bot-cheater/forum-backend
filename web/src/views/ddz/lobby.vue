@@ -44,9 +44,9 @@
     <div class="dl__body">
       <div class="dl__main">
         <section class="dl__room">
-          <!-- 标题右边直接挂人数标签：原来这块在没有桌时是一整页「开一张牌桌」
-               表单，标题与人数分成两处，进桌之后标签又消失。
-               现在两种状态共用一行头，标签始终在同一个位置。 -->
+          <!-- 标题右边直接挂人数标签：它既表示「开几人的房」，进桌之后也是
+               切换人数的入口。没有桌的时候下面照样是同一张座位图（全是空位），
+               不再单独占一块「开一桌」的版面。 -->
           <div class="dl__room-head">
             <div class="dl__room-left">
               <h2 class="dl__room-title">我的牌桌</h2>
@@ -57,8 +57,9 @@
                   class="dl__mode"
                   :class="{ 'is-active': currentSeats === option.seats }"
                   type="button"
-                  :disabled="table !== null"
-                  @click="seats = option.seats"
+                  :disabled="!canPickSeats(option.seats)"
+                  :title="seatTitle(option.seats)"
+                  @click="onPickSeats(option.seats)"
                 >
                   {{ option.title }}
                 </button>
@@ -73,61 +74,59 @@
             </div>
           </div>
 
-          <!-- 没有桌：人数已经在标题右边选好，这里只留一句说明与开桌按钮。 -->
-          <template v-if="!table">
-            <p class="dl__hint">2 人房开局会补一个机器人；也可以在右边点人邀请，会自动开桌。</p>
-            <div class="dl__actions">
-              <button class="dl__primary" type="button" :disabled="creating" @click="onCreate">
-                {{ creating ? '开桌中…' : '开一桌' }}
-              </button>
-            </div>
-          </template>
-
-          <!-- 有桌：分享条、四个座位、一排操作。分享条只在还坐得下人时出现，
+          <!-- 分享条只在有桌、且还坐得下人时出现，
                人满了点开只会得到一句「人满」，等于发了一条坏链接。 -->
-          <template v-else>
-            <button v-if="hasEmptySeat" class="dl__share" type="button" @click="onShare">
-              <span class="dl__share-mark" aria-hidden="true">♠</span>
-              <span class="dl__share-text">
-                <strong>把这张牌桌发给朋友</strong>
-                <span>发到群里，谁先点开谁上桌</span>
-              </span>
-              <span class="dl__share-go">{{ mobileClient ? '发链接' : '复制链接' }}</span>
-            </button>
+          <button v-if="table && hasEmptySeat" class="dl__share" type="button" @click="onShare">
+            <span class="dl__share-mark" aria-hidden="true">♠</span>
+            <span class="dl__share-text">
+              <strong>把这张牌桌发给朋友</strong>
+              <span>发到群里，谁先点开谁上桌</span>
+            </span>
+            <span class="dl__share-go">{{ mobileClient ? '发链接' : '复制链接' }}</span>
+          </button>
 
-            <div class="dl__seats">
-              <article
-                v-for="slot in seatTiles"
-                :key="slot.seat"
-                class="dl__seat"
-                :class="{ 'is-empty': !slot.taken, 'is-ready': slot.ready, 'is-me': slot.me }"
+          <!-- 座位图两种状态共用：有桌画真实座位，没桌按选中人数画一排空位。
+               没有桌时也画座位，是为了让「开一桌」看起来是在开这张桌子，
+               而不是跳到一个另外的界面。 -->
+          <div class="dl__seats">
+            <article
+              v-for="slot in seatTiles"
+              :key="slot.seat"
+              class="dl__seat"
+              :class="{ 'is-empty': !slot.taken, 'is-ready': slot.ready, 'is-me': slot.me }"
+            >
+              <div class="dl__seat-tag">{{ slot.tag }}</div>
+              <el-avatar
+                v-if="slot.taken"
+                :size="52"
+                :style="{ backgroundColor: avatarColor(slot.name) }"
               >
-                <div class="dl__seat-tag">{{ slot.tag }}</div>
-                <el-avatar
-                  v-if="slot.taken"
-                  :size="52"
-                  :style="{ backgroundColor: avatarColor(slot.name) }"
-                >
-                  {{ slot.initial }}
-                </el-avatar>
-                <div v-else class="dl__seat-ghost">+</div>
-                <!-- 空位卡只留上方「空位」标签和虚线加号，和台球的空位卡一致：
-                     再补一行「空位」是同一句话说两遍，字还压在加号下面。 -->
-                <template v-if="slot.taken">
-                  <span class="dl__seat-name">{{ slot.name }}</span>
-                  <span class="dl__seat-state">{{ slot.state }}</span>
-                </template>
-              </article>
-            </div>
+                {{ slot.initial }}
+              </el-avatar>
+              <div v-else class="dl__seat-ghost">+</div>
+              <!-- 空位卡只留上方「空位」标签和虚线加号，和台球的空位卡一致：
+                   再补一行「空位」是同一句话说两遍，字还压在加号下面。 -->
+              <template v-if="slot.taken">
+                <span class="dl__seat-name">{{ slot.name }}</span>
+                <span class="dl__seat-state">{{ slot.state }}</span>
+              </template>
+            </article>
+          </div>
 
-            <div class="dl__actions">
-              <button class="dl__primary" type="button" @click="enterTable">进入牌桌</button>
+          <div class="dl__actions">
+            <button v-if="table" class="dl__primary" type="button" @click="enterTable">
+              进入牌桌
+            </button>
+            <button v-else class="dl__primary" type="button" :disabled="creating" @click="onCreate">
+              {{ creating ? '开桌中…' : '开一桌' }}
+            </button>
+            <template v-if="table">
               <button class="dl__second" type="button" @click="inviteOpen = true">邀请</button>
               <button class="dl__second" type="button" :disabled="leaving" @click="onLeave">
                 {{ leaving ? '退出中…' : '退出' }}
               </button>
-            </div>
-          </template>
+            </template>
+          </div>
         </section>
 
         <!-- 正在进行的对局。没有人在打时整块不出现：
@@ -228,19 +227,20 @@ import {
   leaveDdzTable,
   listDdzLive,
   listDdzOnline,
+  setDdzTableCapacity,
   type DdzLiveTable,
   type DdzMyTable,
   type DdzOnlineUser,
 } from '@/api/ddz'
 import { avatarColor } from '@/utils/avatar'
 import { initials } from '@/utils/format'
-import { seatTilesOf } from '@/game/ddz/seats'
+import { seatTilesOf, type DdzSeatTile } from '@/game/ddz/seats'
 
 const route = useRoute()
 const router = useRouter()
 
-// 人数选项。2 人房开局会补一个机器人：两个真人各 26 张没有配合可言，
-// 补一位才是能玩的斗地主。4 人是两副牌的四人局。
+// 人数选项。2 人是单挑（一副牌各 17 张、底牌 3 张、余 17 张作废），
+// 3 人是标准局，4 人是两副牌的四人局。
 const SEAT_OPTIONS = [
   { seats: 2, title: '2 人' },
   { seats: 3, title: '3 人' },
@@ -258,6 +258,7 @@ const joinOpen = ref(false)
 const creating = ref(false)
 const joining = ref(false)
 const leaving = ref(false)
+const switching = ref(false)
 const copiedCode = ref(false)
 const inviteOpen = ref(false)
 
@@ -268,7 +269,7 @@ const live = ref<DdzLiveTable[]>([])
 const onlineError = ref('')
 
 // currentSeats 是标签上高亮的那个人数。
-// 有桌时以桌子容量为准（此时标签只是信息，不可点）；没桌时是本地选择。
+// 有桌时是房间容量，没桌时是本地选择。
 const currentSeats = computed(() => {
   const current = table.value
   if (current) {
@@ -276,6 +277,71 @@ const currentSeats = computed(() => {
   }
   return seats.value
 })
+
+// occupied 是现在坐着几个人（含机器人）。人数不能改到比它更小：
+// 已经有 3 个人在等，就没法把房间改成 2 人房。
+const occupied = computed(() => {
+  const current = table.value
+  if (!current) {
+    return 0
+  }
+  let count = 0
+  for (const player of current.players) {
+    if (player.user_id > 0 || player.bot) {
+      count += 1
+    }
+  }
+  return count
+})
+
+// canPickSeats 决定这一颗人数标签能不能点：
+// 没桌时随便选；有桌时得是房主，并且目标人数不能小于在座人数。
+function canPickSeats(target: number) {
+  if (target < occupied.value) {
+    return false
+  }
+  const current = table.value
+  if (!current) {
+    return true
+  }
+  return current.host === true
+}
+
+// seatTitle 是标签上的悬停说明。点不动的时候必须说清为什么，
+// 否则玩家只会觉得界面坏了。
+function seatTitle(target: number) {
+  if (target < occupied.value) {
+    return '在座 ' + occupied.value + ' 人，不能再少'
+  }
+  const current = table.value
+  if (current && !current.host) {
+    return '只有房主能改人数'
+  }
+  return '改成 ' + target + ' 人房'
+}
+
+// onPickSeats 点人数标签：没桌就是改本地选择，有桌就是真的改房间容量。
+async function onPickSeats(target: number) {
+  const current = table.value
+  if (!current) {
+    seats.value = target
+    return
+  }
+  if (target === current.capacity) {
+    return
+  }
+  switching.value = true
+  try {
+    await setDdzTableCapacity(current.table_id, target)
+    // 改完立刻拉一次：不等 3 秒那一轮，否则标签会「点了没反应」一下。
+    await refreshTable()
+  } catch {
+    // 服务端拒掉的情况（不是房主、在座的人比目标人数多）由请求拦截器统一弹说明，
+    // 这里只需要把按钮恢复。
+  } finally {
+    switching.value = false
+  }
+}
 
 // inviting 是正在发邀请的那个人；sentIds 是本页已经邀请过的人。
 const inviting = ref(0)
@@ -315,13 +381,34 @@ const shareCode = computed(() => {
   return ''
 })
 
-// hasEmptySeat 看还有没有空位。座位图里的空位是服务端给的零值座位，
-// 而「容量」在开局后会小于实际人数（2 人房补到 3 人），所以按座位图算。
+// hasEmptySeat 看还有没有空位。有桌时按座位图算：空位是服务端给的零值座位。
 const hasEmptySeat = computed(() => seatTiles.value.some((slot) => !slot.taken))
 
 // seatTiles 是座位图上的一格。推导规则见 game/ddz/seats.ts：
 // 标签、昵称、状态三段文字全部由 my-table 快照算出来，空位只留标签。
-const seatTiles = computed(() => seatTilesOf(table.value))
+//
+// 没有桌的时候也要画一排空位：这样「开一桌」看起来是在开这张桌子，
+// 与有桌时是同一张卡，不会突然换一整套版面。
+const seatTiles = computed(() => {
+  const current = table.value
+  if (current) {
+    return seatTilesOf(current)
+  }
+  const tiles: DdzSeatTile[] = []
+  for (let index = 0; index < seats.value; index += 1) {
+    tiles.push({
+      seat: index,
+      taken: false,
+      me: false,
+      tag: '空位',
+      name: '',
+      initial: '',
+      ready: false,
+      state: '',
+    })
+  }
+  return tiles
+})
 
 // toggleJoin 展开/收起输房号。收起时清掉没输完的数字，
 // 免得下次展开还挂着一个半截房号。
@@ -1033,13 +1120,6 @@ onBeforeUnmount(() => {
 }
 
 /* 没桌时的那句说明：只在需要解释「2 人房会补机器人」时出现。 */
-.dl__hint {
-  margin: 0 0 14px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--fs-text-3);
-}
-
 /* ── 等待邀请被接受 ──
    数值与台球大厅的 .pl__waiting 逐项相同：同一个位置、同一块浅色底，
    换游戏时这一条出现/消失都不会让下面的卡片跳位。 */

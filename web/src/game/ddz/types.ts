@@ -120,6 +120,8 @@ export interface DdzView {
   // seats 是本局实际人数（含机器人补位），准备阶段为 0。
   seats: number
   you: number
+  // host 表示看这份快照的人是不是房主：只有房主能改人数。
+  host: boolean
   round: number
   players: DdzPlayer[]
   hand?: DdzCard[]

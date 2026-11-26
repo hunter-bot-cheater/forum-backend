@@ -39,6 +39,8 @@ const (
 	CmdRestart = "restart"
 	// CmdHint 要提示，服务端回一条 TypeHint。
 	CmdHint = "hint"
+	// CmdCapacity 改房间人数，data 是 {"capacity": 2~4}。只有房主能发。
+	CmdCapacity = "capacity"
 )
 
 // TypeHint 是「提示」的下行：data 是 {"cards": [...]}，空数组表示要不起。
@@ -57,6 +59,8 @@ const (
 	CodeCannotPass    = "cannot_pass"
 	CodeBadBid        = "bad_bid"
 	CodeSpectatorFull = "spectator_full"
+	// CodeNotHost 是「只有房主能改人数」。
+	CodeNotHost = "not_host"
 )
 
 // WebSocket 关闭码。握手前的 4xx 浏览器读不到，业务性拒绝一律放到升级之后。
@@ -232,6 +236,15 @@ func (h *WSHandler) dispatch(table *Table, seat Seat, conn *gamekit.Conn, msg ga
 		err = table.Chat(seat, payload.Text)
 	case CmdRestart:
 		err = table.Restart()
+	case CmdCapacity:
+		var payload struct {
+			Capacity int `json:"capacity"`
+		}
+		if !decodeData(msg, &payload) {
+			conn.Send(gamekit.ErrorEnvelope(msg.Seq, CodeBadParams, "人数参数不对"))
+			return
+		}
+		err = table.SetCapacity(seat, payload.Capacity)
 	case CmdHint:
 		h.sendHint(table, seat, conn, msg.Seq)
 		return
@@ -325,6 +338,10 @@ func codeOf(err error) string {
 		return CodeCannotPass
 	case errors.Is(err, engine.ErrBadBid), errors.Is(err, engine.ErrBidTooLow):
 		return CodeBadBid
+	case errors.Is(err, ErrNotHost):
+		return CodeNotHost
+	case errors.Is(err, ErrSeatBusy), errors.Is(err, ErrBadCapacity):
+		return CodeBadParams
 	case errors.Is(err, ErrNotWaiting),
 		errors.Is(err, ErrNotBidding),
 		errors.Is(err, ErrNotPlaying),
@@ -362,6 +379,12 @@ func messageOf(err error) string {
 		return "这桌人满了"
 	case errors.Is(err, ErrSpectatorFull):
 		return "观战的人也满了"
+	case errors.Is(err, ErrNotHost):
+		return "只有房主能改人数"
+	case errors.Is(err, ErrSeatBusy):
+		return "在座的人数已经超过这个数了"
+	case errors.Is(err, ErrBadCapacity):
+		return "一桌只能坐 2 到 4 个人"
 	case errors.Is(err, engine.ErrNotYourTurn):
 		return "还没轮到你"
 	case errors.Is(err, engine.ErrBadPattern):

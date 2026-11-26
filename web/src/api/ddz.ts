@@ -14,18 +14,34 @@ export interface DdzTable {
   table_id: number
   code: string
   capacity: number
+  // you 是我坐在几号位（进桌接口还没坐下时可能是 -1）。
+  you: number
+  // host 表示我是不是房主，改人数只有房主能做。
+  host: boolean
 }
 
 // createDdzTable 开一张新牌桌，自己先占 0 号位。
 //
-// seats 是房间容量：3 人是标准局，4 人两副牌，2 人开局会自动补一个机器人
-// （两个真人各 26 张没有配合可言，补一位才是能玩的斗地主）。
+// seats 是房间容量：2 人是单挑（一副牌各 17 张、底牌 3 张、余 17 张作废），
+// 3 人是标准局，4 人两副牌。开桌的人就是房主。
 // 不静默失败：点了「开一桌」什么都没有发生是最难查的那种。
 export function createDdzTable(seats = 3) {
   return request<DdzTable>({
     url: '/ddz/tables',
     method: 'post',
     data: { seats },
+  })
+}
+
+// setDdzTableCapacity 改房间人数。大厅里点人数标签走这条，牌桌里走 WS 命令。
+//
+// 服务端会再校验一遍（只有房主、只有准备阶段、不能比在座人数少），
+// 前端禁用按钮只是少一次往返。
+export function setDdzTableCapacity(tableId: number | string, capacity: number) {
+  return request<DdzTable>({
+    url: '/ddz/tables/' + String(tableId) + '/capacity',
+    method: 'post',
+    data: { capacity },
   })
 }
 
@@ -128,6 +144,8 @@ export interface DdzMyTable {
   capacity: number
   seats: number
   round: number
+  // host 表示我是不是房主：只有房主能改人数。
+  host: boolean
   players: DdzMyTablePlayer[]
 }
 

@@ -192,11 +192,12 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 }
 
 /* 右家的张数贴到头像左边，跟自己对视的方向相反：
-   头像永远朝桌心，数字永远夹在头像与桌心之间。 */
+   头像永远朝桌心，数字永远夹在头像与桌心之间。
+   gap 给到 12px：贴太近时头像与张数牌会连成一块，看着像一个宽方块。 */
 .ds__top {
   display: flex;
   align-items: flex-end;
-  gap: 3px;
+  gap: 12px;
 }
 
 .ds.is-from-right .ds__top {
@@ -208,18 +209,20 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   opacity: 0.72;
 }
 
+/* 头像：自己是 64、对手也是 64。以前自己小一圈，结果左下角那块看着像
+   一个「附注」，电脑端尤其明显——牌桌上四个人的头像是同一层级的信息。 */
 .ds__avatar {
   position: relative;
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 52px;
-  height: 52px;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, hsl(var(--ds-hue) 62% 58%) 0%, hsl(var(--ds-hue) 58% 38%) 100%);
   color: #fff;
-  font-size: 21px;
+  font-size: 26px;
   font-weight: 700;
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.28),
@@ -233,12 +236,6 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
     0 0 0 2px rgba(255, 214, 143, 0.9),
     0 0 18px rgba(255, 194, 82, 0.45),
     0 3px 10px rgba(0, 0, 0, 0.32);
-}
-
-.ds.is-me .ds__avatar {
-  width: 38px;
-  height: 38px;
-  font-size: 16px;
 }
 
 .ds__ring {
@@ -287,23 +284,25 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 
 /* 剩几张：一张立着的小牌，底面就是牌背（深红 + 金色菱纹），
    数字压在牌背上。用牌背而不是白牌面，是为了让人一眼看出
-   「这是牌的数量」，而不是一张摊开的牌面。 */
+   「这是牌的数量」，而不是一张摊开的牌面。
+   与头像之间留一段距离（见 .ds__top 的 gap）：贴在一起时两张方形
+   色块会连成一块，看不出哪张是头像、哪张是数字。 */
 .ds__count {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 27px;
-  height: 37px;
+  width: 32px;
+  height: 44px;
   border: 1px solid rgba(255, 226, 168, 0.65);
-  border-radius: 4px;
+  border-radius: 5px;
   background-color: #8d1c1c;
   background-image:
     repeating-linear-gradient(45deg, rgba(255, 214, 143, 0.14) 0 2px, transparent 2px 7px),
     repeating-linear-gradient(-45deg, rgba(255, 214, 143, 0.14) 0 2px, transparent 2px 7px),
     radial-gradient(circle at 50% 45%, #b63030 0%, #7d1717 70%, #5c1010 100%);
   color: #fff3d6;
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 800;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -322,11 +321,12 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   max-width: 108px;
 }
 
+/* 名字与身份：字号跟着头像放大一档，电脑端才撑得起这块版面。 */
 .ds__name {
   max-width: 100%;
   overflow: hidden;
   color: #f4f1e6;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
   text-overflow: ellipsis;
@@ -334,7 +334,7 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 }
 
 .ds.is-me .ds__name {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .ds__meta {
@@ -385,16 +385,18 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   white-space: nowrap;
 }
 
-/* 自己的气泡往上长（座位在屏幕底边，往下就没地方了）；
-   对手的三家一律往下挂，正好落在桌心。 */
+/* 气泡：自己的座位在左下角，气泡往上长（往下就贴到屏幕外了），
+   并且从座位左边缘往右长——原来是以座位为中心左右摊开，
+   一句话长一点就有一半伸到屏幕外，字被屏幕裁掉了。
+   对手三家的定位在下面按 from 覆盖。 */
 .ds__bubble {
   position: absolute;
   bottom: calc(100% + 10px);
-  left: 50%;
+  left: 0;
   width: max-content;
-  max-width: min(320px, calc(100vw - 24px));
+  /* 从左边缘往右长，宽度上限要扣掉左边那点留白，不然长句会顶出右边界。 */
+  max-width: min(340px, calc(100vw - 40px));
   padding: 11px 16px;
-  transform: translateX(-50%);
   border: 1px solid rgba(255, 214, 143, 0.9);
   border-radius: 12px;
   background: #fffdf5;
@@ -402,7 +404,9 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   font-size: 17px;
   font-weight: 600;
   line-height: 1.4;
+  /* 长串的英文与数字没有断点，不额外给 anywhere 就会顶出气泡。 */
   word-break: break-word;
+  overflow-wrap: anywhere;
   box-shadow:
     0 6px 20px rgba(0, 0, 0, 0.46),
     0 0 0 3px rgba(0, 0, 0, 0.16);
@@ -416,11 +420,12 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   line-height: 1.15;
 }
 
-/* 气泡的小尖角：用一个旋转的方块贴在上/下边，指着自己的头像。 */
+/* 气泡的小尖角：用一个旋转的方块贴在上/下边，指着自己的头像。
+   横坐标跟着头像中心走（头像 64 宽，中心在 32），从左边缘算起。 */
 .ds__bubble::after {
   position: absolute;
   top: 100%;
-  left: 50%;
+  left: 32px;
   width: 8px;
   height: 8px;
   margin-top: -4px;
@@ -433,11 +438,20 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 /* 左家：气泡从他座位左边往右长（朝桌心），尖角对着头像。 */
 .ds.is-from-left .ds__bubble {
   left: 0;
-  transform: none;
 }
 
 .ds.is-from-left .ds__bubble::after {
-  left: 22px;
+  left: 32px;
+}
+
+/* 对家坐在正中，气泡还是居中挂：他从左边缘往右长会偏到桌子右边去。 */
+.ds.is-from-top .ds__bubble {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.ds.is-from-top .ds__bubble::after {
+  left: 50%;
 }
 
 /* 右家：气泡从他座位右边往左长（朝桌心），尖角改到右边。
@@ -445,11 +459,10 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 .ds.is-from-right .ds__bubble {
   right: 0;
   left: auto;
-  transform: none;
 }
 
 .ds.is-from-right .ds__bubble::after {
-  right: 22px;
+  right: 32px;
   left: auto;
 }
 
@@ -479,7 +492,7 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
     transform 0.16s ease;
 }
 
-/* 短标注是居中定位的（translateX(-50%)），气泡也是：
+/* 短标注是居中定位的（translateX(-50%)），气泡是从左边缘长的：
    两者的入场位移不一样，所以分成两个动画名，否则各自会跳一下。 */
 .ds-pop-enter-from,
 .ds-pop-leave-to {
@@ -490,11 +503,15 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 .ds-bubble-pop-enter-from,
 .ds-bubble-pop-leave-to {
   opacity: 0;
+  transform: translateY(4px);
+}
+
+/* 对家的气泡是居中挂的，入场要带上那半个宽度。 */
+.ds.is-from-top .ds-bubble-pop-enter-from,
+.ds.is-from-top .ds-bubble-pop-leave-to {
   transform: translate(-50%, 4px);
 }
 
-.ds.is-from-left .ds-bubble-pop-enter-from,
-.ds.is-from-left .ds-bubble-pop-leave-to,
 .ds.is-from-right .ds-bubble-pop-enter-from,
 .ds.is-from-right .ds-bubble-pop-leave-to {
   transform: translateY(4px);
