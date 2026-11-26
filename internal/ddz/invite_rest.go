@@ -75,8 +75,14 @@ type liveTableResp struct {
 
 // Online 处理 GET /api/ddz/online：现在能邀请的人。
 //
-// 只有「正在牌桌上打」的人被排除。理由和台球一样：把挂在大厅的人也算成忙，
-// 名单就永远是空的；而正在打的人被邀请过来也只能干等一局。
+// 三类人不出现在名单里：
+//   - 自己；
+//   - 已经和我坐在同一桌的人——再邀请一次，服务端只会回「这桌人满了」；
+//   - 正在叫分或出牌的人——被邀请过来也只能干等一局。
+//
+// 结算阶段不算忙：这一局已经结束，人要么在等下一局、要么早就走了，
+// 而走了的人座位会一直挂到空桌回收（10 分钟）——按「占着桌」排除的话，
+// 这个人会从在线名单里消失很久，明明他就在别的页面上。
 func (h *Handler) Online(c *gin.Context) {
 	ctx := c.Request.Context()
 	userID, ok := httputil.CurrentUserID(c)
@@ -86,13 +92,27 @@ func (h *Handler) Online(c *gin.Context) {
 	}
 
 	busy := make(map[uint]struct{})
+	mates := make(map[uint]struct{})
 	for _, table := range h.manager.List() {
 		view := table.Snapshot(Spectator)
-		if view.Phase == PhaseWaiting {
-			continue
-		}
+		// 先确认我坐在这桌上：同桌的人要单独记一份，和「忙不忙」不是一回事
+		// （等人阶段的人既不忙、也不能再被邀请一次）。
+		seated := false
 		for _, p := range view.Players {
-			if p.UserID != 0 && !p.Bot {
+			if p.UserID == userID && !p.Bot {
+				seated = true
+				break
+			}
+		}
+		playing := view.Phase == PhaseBidding || view.Phase == PhasePlaying
+		for _, p := range view.Players {
+			if p.UserID == 0 || p.Bot {
+				continue
+			}
+			if seated {
+				mates[p.UserID] = struct{}{}
+			}
+			if playing {
 				busy[p.UserID] = struct{}{}
 			}
 		}
@@ -105,6 +125,9 @@ func (h *Handler) Online(c *gin.Context) {
 				continue
 			}
 			if _, playing := busy[id]; playing {
+				continue
+			}
+			if _, mate := mates[id]; mate {
 				continue
 			}
 			candidates = append(candidates, id)

@@ -279,6 +279,75 @@ func TestOnlineExcludesPlaying(t *testing.T) {
 	}
 }
 
+// TestOnlineKeepsSettled 结算阶段的人还留在可邀请名单里。
+//
+// 这一局已经打完，人可能是等着下一局，也可能早就关页面走了——后者会一直
+// 占着座位到空桌回收。按「占着桌」排除的话，他明明开着别的页面也邀请不到。
+func TestOnlineKeepsSettled(t *testing.T) {
+	server := newRestServer(t)
+	table := createTable(t, server, "3", 2)
+
+	live, _ := server.manager.Get(table.TableID)
+	if _, err := live.Join(4, "玩家4", nil); err != nil {
+		t.Fatalf("第二个人坐下失败：%v", err)
+	}
+	if err := live.Ready(0); err != nil {
+		t.Fatalf("准备失败：%v", err)
+	}
+	if err := live.Ready(1); err != nil {
+		t.Fatalf("准备失败：%v", err)
+	}
+
+	// 直接把阶段推到结算，省掉打完一整局（结算本身由 engine 的测试覆盖）。
+	live.mu.Lock()
+	live.phase = PhaseSettled
+	live.mu.Unlock()
+
+	server.hub.setOnline(2, 3, 4)
+	status, body := server.do(t, http.MethodGet, "/api/ddz/online", "1", "")
+	if status != http.StatusOK {
+		t.Fatalf("在线名单应当 200，实际 %d", status)
+	}
+	var online []onlineResp
+	if err := json.Unmarshal(body.Data, &online); err != nil {
+		t.Fatalf("解在线名单失败：%v", err)
+	}
+
+	got := make(map[uint]bool, len(online))
+	for _, item := range online {
+		got[item.UserID] = true
+	}
+	for _, want := range []uint{2, 3, 4} {
+		if !got[want] {
+			t.Fatalf("%d 号应当在名单里（结算不算忙），实际 %+v", want, online)
+		}
+	}
+}
+
+// TestOnlineSkipsTableMates 已经和我坐在同一桌的人不该出现在可邀请名单里。
+func TestOnlineSkipsTableMates(t *testing.T) {
+	server := newRestServer(t)
+	table := createTable(t, server, "3", 2)
+
+	live, _ := server.manager.Get(table.TableID)
+	if _, err := live.Join(4, "玩家4", nil); err != nil {
+		t.Fatalf("第二个人坐下失败：%v", err)
+	}
+
+	server.hub.setOnline(2, 3, 4)
+	status, body := server.do(t, http.MethodGet, "/api/ddz/online", "3", "")
+	if status != http.StatusOK {
+		t.Fatalf("在线名单应当 200，实际 %d", status)
+	}
+	var online []onlineResp
+	if err := json.Unmarshal(body.Data, &online); err != nil {
+		t.Fatalf("解在线名单失败：%v", err)
+	}
+	if len(online) != 1 || online[0].UserID != 2 {
+		t.Fatalf("同桌的 4 号不该出现（自己也不出现），只该剩 2 号，实际 %+v", online)
+	}
+}
+
 // TestLiveListsTables 大厅的围观列表：有人坐着的桌才列，空桌不列。
 func TestLiveListsTables(t *testing.T) {
 	server := newRestServer(t)
