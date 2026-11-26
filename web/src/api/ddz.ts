@@ -6,6 +6,9 @@ import request from '@/utils/request'
 // 准备、叫分、出牌、聊天全在 /api/ws/ddz 上——那些是回合制的即时动作，
 // 走 HTTP 每一下都要一次往返，读秒那一秒里能卡掉半秒。
 
+// DdzPhaseName 是牌桌阶段，与后端 Phase 的四个值一致。
+export type DdzPhaseName = 'waiting' | 'bidding' | 'playing' | 'settled'
+
 // DdzTable 是建桌与进桌的返回。table_id 拿去连 WS，房号只是给人念的。
 export interface DdzTable {
   table_id: number
@@ -94,7 +97,7 @@ export interface DdzAcceptResult {
 export interface DdzLiveTable {
   table_id: number
   code: string
-  phase: 'waiting' | 'bidding' | 'playing' | 'settled'
+  phase: DdzPhaseName
   capacity: number
   occupied: number
   round: number
@@ -110,6 +113,47 @@ export interface DdzLiveTable {
     count: number
     bid: number
   }>
+}
+
+// DdzMyTable 是大厅里「我这一桌」的概况。字段与后端 tableInfo 一致。
+//
+// players 的长度是「容量与本局人数里大的那个」：2 人房开局会补到 3 人，
+// 座位图要能跟着长大，否则第三个人看不见。
+export interface DdzMyTable {
+  table_id: number
+  code: string
+  // you 是我坐在几号位，没坐是 -1。
+  you: number
+  phase: DdzPhaseName
+  capacity: number
+  seats: number
+  round: number
+  players: DdzMyTablePlayer[]
+}
+
+// DdzMyTablePlayer 是座位图上的一个位子。空位只有 seat 与 bid=-1。
+export interface DdzMyTablePlayer {
+  seat: number
+  user_id: number
+  nickname: string
+  bot: boolean
+  ready: boolean
+  online: boolean
+  landlord: boolean
+  count: number
+  bid: number
+}
+
+// getMyDdzTable 问我此刻坐在哪张牌桌上，没坐返回 null。
+//
+// 大厅靠它画自己那张桌，也是「回到牌桌」入口的唯一来源：
+// 开桌接口返回的编号只活在牌桌页的内存里，退回大厅就没了。
+export function getMyDdzTable() {
+  return request<DdzMyTable | null>({
+    url: '/ddz/my-table',
+    method: 'get',
+    quiet: true,
+  })
 }
 
 // listDdzOnline 拉在线名单。大厅与牌桌的邀请面板都轮询它。

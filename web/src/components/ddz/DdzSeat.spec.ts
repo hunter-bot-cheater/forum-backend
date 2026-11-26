@@ -36,6 +36,7 @@ interface SeatProps {
   isMe?: boolean
   note?: string
   bubble?: string
+  from?: 'left' | 'right' | 'top' | 'me'
 }
 
 // 模板开头有注释，Vue 会把它也当根节点，所以不直接用 wrapper.element。
@@ -151,6 +152,33 @@ describe('DdzSeat 文字', () => {
     const wrapper = root({ player: player(), seat: 1, note: '叫 3 分', bubble: '17 张牌你能秒我？' })
     expect(wrapper.find('.ds__note').text()).toBe('叫 3 分')
     expect(wrapper.find('.ds__bubble').text()).toBe('17 张牌你能秒我？')
+  })
+
+  it('气泡按座位方向朝桌心长，右家贴右边、对家往下挂', () => {
+    // 右家的大气泡必须从右边往左长，否则一句长话会一直伸到屏幕外。
+    const right = root({ player: player(), seat: 1, bubble: '哈哈', from: 'right' })
+    expect(right.find('.ds').classes()).toContain('is-from-right')
+
+    // 对家坐在正上方，气泡往上挂会顶出牌桌，所以改成往坐下长。
+    const top = root({ player: player(), seat: 2, bubble: '哈哈', from: 'top' })
+    expect(top.find('.ds').classes()).toContain('is-from-top')
+
+    // 没有方向（默认「自己」）时不带这两个类，走默认的往上长。
+    const me = root({ player: player(), seat: 0, isMe: true, bubble: '哈哈' })
+    expect(me.find('.ds').classes()).not.toContain('is-from-right')
+    expect(me.find('.ds').classes()).not.toContain('is-from-top')
+  })
+
+  it('只发一个表情的气泡放大成贴纸，带字的聊天不放大', () => {
+    const emoji = root({ player: player(), seat: 1, bubble: '👍' })
+    expect(emoji.find('.ds__bubble').classes()).toContain('is-emoji')
+
+    const text = root({ player: player(), seat: 1, bubble: '快点吧' })
+    expect(text.find('.ds__bubble').classes()).not.toContain('is-emoji')
+
+    // 一句话里哪怕只有一个汉字也不能放大：那会把整句撑成两屏高。
+    const mixed = root({ player: player(), seat: 1, bubble: '👍 好牌' })
+    expect(mixed.find('.ds__bubble').classes()).not.toContain('is-emoji')
   })
 
   it('没有昵称时退回「玩家」，不会露出空白头像', () => {

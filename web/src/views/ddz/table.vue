@@ -51,8 +51,10 @@
     <!-- 连接状态：只在真的有问题时出现，正常时不占位置。 -->
     <div v-if="connTip" class="dt__conn">{{ connTip }}</div>
 
-    <!-- 桌面：三个方向各一个座位，中间是这一手的提示与出牌区。
-         四人的时候中间多一个对家，窄屏上它要单独占一行，靠 is-quad 区分。 -->
+    <!-- 桌面：三个方向各一个座位，中间一条横带放各家的出牌。
+         出牌一律往桌心靠：左右两家贴着中间那列，自己的那手牌叠在状态文字
+         上面、位于桌面中心，不再单独占一行压到下面的按钮上。
+         四人的时候中间多一个对家，他的出牌挂在自己座位下方。 -->
     <main class="dt__arena" :class="{ 'is-quad': topSeat >= 0 }">
       <div class="dt__cell dt__cell--left">
         <DdzSeat
@@ -64,6 +66,7 @@
           :total-ms="turnTotal"
           :note="noteOf(leftSeat)"
           :bubble="bubbles[leftSeat] || ''"
+          from="left"
         />
       </div>
 
@@ -77,6 +80,7 @@
           :total-ms="turnTotal"
           :note="noteOf(topSeat)"
           :bubble="bubbles[topSeat] || ''"
+          from="top"
         />
       </div>
 
@@ -89,6 +93,7 @@
           :total-ms="turnTotal"
           :note="noteOf(rightSeat)"
           :bubble="bubbles[rightSeat] || ''"
+          from="right"
         />
       </div>
 
@@ -105,11 +110,44 @@
         </div>
       </div>
 
-      <div class="dt__status">
-        <p class="dt__tip">{{ statusText }}</p>
-        <Transition name="dt-fade">
-          <p v-if="notice" class="dt__notice">{{ notice }}</p>
-        </Transition>
+      <!-- 中间这一列：从上到下是「对家出的牌、自己出的牌、一行状态」。
+           全挤在一列里是有意的——出牌就该落在桌心，而这一列是唯一
+           高度被网格约束住的地方，牌再多也只会往上溢，压不到下面那排按钮。 -->
+      <div class="dt__mid">
+        <div v-if="topSeat >= 0" class="dt__play dt__play--top">
+          <span v-if="passed.includes(topSeat) && !playedOf(topSeat).length" class="dt__pass">
+            不要
+          </span>
+          <div v-else class="dt__played">
+            <DdzCard
+              v-for="(card, i) in playedOf(topSeat)"
+              :key="i"
+              :card="card"
+              size="xs"
+              :style="{ zIndex: i }"
+            />
+          </div>
+        </div>
+
+        <div class="dt__play dt__play--me">
+          <span v-if="passed.includes(me) && !playedOf(me).length" class="dt__pass">不要</span>
+          <div v-else class="dt__played">
+            <DdzCard
+              v-for="(card, i) in playedOf(me)"
+              :key="i"
+              :card="card"
+              size="sm"
+              :style="{ zIndex: i }"
+            />
+          </div>
+        </div>
+
+        <div class="dt__status">
+          <p class="dt__tip">{{ statusText }}</p>
+          <Transition name="dt-fade">
+            <p v-if="notice" class="dt__notice">{{ notice }}</p>
+          </Transition>
+        </div>
       </div>
 
       <div class="dt__play dt__play--right">
@@ -117,33 +155,6 @@
         <div v-else class="dt__played">
           <DdzCard
             v-for="(card, i) in playedOf(rightSeat)"
-            :key="i"
-            :card="card"
-            size="sm"
-            :style="{ zIndex: i }"
-          />
-        </div>
-      </div>
-
-      <!-- 四人的时候还有一个对家，出牌挂在中间上方。 -->
-      <div v-if="topSeat >= 0" class="dt__play dt__play--top">
-        <span v-if="passed.includes(topSeat) && !playedOf(topSeat).length" class="dt__pass">不要</span>
-        <div v-else class="dt__played">
-          <DdzCard
-            v-for="(card, i) in playedOf(topSeat)"
-            :key="i"
-            :card="card"
-            size="xs"
-            :style="{ zIndex: i }"
-          />
-        </div>
-      </div>
-
-      <div class="dt__play dt__play--me">
-        <span v-if="passed.includes(me) && !playedOf(me).length" class="dt__pass">不要</span>
-        <div v-else class="dt__played">
-          <DdzCard
-            v-for="(card, i) in playedOf(me)"
             :key="i"
             :card="card"
             size="sm"
@@ -1394,16 +1405,22 @@ onBeforeUnmount(() => {
   position: relative;
   display: grid;
   flex: 1;
+  /* 两行就够了：上面一排座位，下面一条横带放各家出牌。
+     出牌不再单独占一行——那一行只能挤在手牌和状态之间，
+     稍微高一点就顶到「出牌 / 不要」身上（见 .dt__mid 的说明）。 */
   grid-template-areas:
     'left top right'
-    'lplay status rplay'
-    'myplay myplay myplay';
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr);
-  grid-template-rows: auto minmax(56px, 1fr) auto;
-  gap: 6px 8px;
+    'lplay mid rplay';
+  /* 中间那列窄一点：左右两家的牌因此更贴桌心（原来两栏各占三成，
+     牌明明在中间那一格里，看着还是靠边）。 */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 4px 8px;
   align-items: start;
   min-height: 0;
   padding: 6px 12px 0;
+  /* 出牌区唯一的缩放旋钮：牌宽。矮屏整体收一档（见文末的横屏媒体查询）。 */
+  --dt-play-w: 50px;
 }
 
 /* 桌布中央的椭圆。空场时中间是一大片绿，看不出「这是一张桌子」；
@@ -1433,6 +1450,8 @@ onBeforeUnmount(() => {
   padding-top: 8px;
 }
 
+/* 对家那一格只有座位：他出的牌挂在中间的列里（见 .dt__mid），
+   挂在座位下面会把第一行撑高，矮屏上就没地方放中间那手牌了。 */
 .dt__cell--top {
   grid-area: top;
   justify-self: center;
@@ -1446,35 +1465,55 @@ onBeforeUnmount(() => {
   padding-top: 8px;
 }
 
-/* 三个出牌区。牌从座位方向往中间铺，所以左右两区各自贴边。 */
 .dt__play {
   display: flex;
+  flex: none;
   align-items: center;
-  min-height: 60px;
+  min-height: 0;
 }
 
+/* 左右两家往中间靠：贴着中间那一列，而不是各贴屏幕两边。
+   贴边的话牌离人太远、离桌心也太远，眼神得在两头来回跳。 */
 .dt__play--left {
   grid-area: lplay;
-  justify-content: flex-start;
+  justify-content: flex-end;
+  /* 纵向居中而不是贴着行首：牌桌中间那条带上，三家出的牌要落在
+     同一条水平线上，否则看着像各打各的半张桌子。 */
+  align-self: center;
+  padding-right: 6px;
 }
 
 .dt__play--right {
   grid-area: rplay;
-  justify-content: flex-end;
+  justify-content: flex-start;
+  align-self: center;
+  padding-left: 6px;
 }
 
 .dt__play--me {
-  grid-area: myplay;
   justify-content: center;
-  min-height: 66px;
 }
 
-/* 四人的对家：压在中上方，不占网格的一行。 */
 .dt__play--top {
-  position: absolute;
-  top: 96px;
-  left: 50%;
-  transform: translateX(-50%);
+  justify-content: center;
+}
+
+/* 中间那一列：自己出的牌在上，状态文字在下。
+   两者放在同一格里，高度由这一格统一约束：
+   原来自己出的牌独占一行，行高不够时整排往下溢出，
+   正好盖在「提示 / 不要 / 出牌」上面——按钮看得见却点不着。 */
+.dt__mid {
+  display: flex;
+  grid-area: mid;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  /* 必须 stretch：网格默认 align-items: start（见 .dt__arena），
+     不撑开的话这一格只有文字那么高，「牌不溢出」就无从谈起。 */
+  align-self: stretch;
+  min-height: 0;
 }
 
 .dt__played {
@@ -1482,9 +1521,10 @@ onBeforeUnmount(() => {
   align-items: center;
 }
 
-/* 出牌区自己把牌叠起来：一手 20 张的顺子也要塞进半屏宽。 */
+/* 出牌区自己把牌叠起来：一手 20 张的顺子也要塞进半屏宽。
+   叠多少按牌宽算，牌变小之后间距跟着收，不会挤成一根竖条。 */
 .dt__played :deep(.dc) {
-  margin-left: -16px;
+  margin-left: calc(var(--dc-w, 50px) * -0.32);
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.4),
     0 2px 6px rgba(0, 0, 0, 0.22);
@@ -1492,6 +1532,14 @@ onBeforeUnmount(() => {
 
 .dt__played :deep(.dc:first-child) {
   margin-left: 0;
+}
+
+/* 左右两家与自己出的牌走同一个旋钮。对家那手用 xs（30 宽），
+   他离桌心最远，牌一大就把中间那列压没了。 */
+.dt__play--left :deep(.dc),
+.dt__play--right :deep(.dc),
+.dt__play--me :deep(.dc) {
+  --dc-w: var(--dt-play-w);
 }
 
 /* 「不要」用一枚暗色小章，而不是一行字：
@@ -1506,13 +1554,11 @@ onBeforeUnmount(() => {
 }
 
 .dt__status {
-  grid-area: status;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  align-self: center;
   text-align: center;
 }
 
@@ -2034,9 +2080,23 @@ onBeforeUnmount(() => {
     padding-bottom: 0;
   }
 
-  /* 状态那一行也收一档：中间那块 1fr 是唯一能被压的部分。 */
+  /* 矮屏只剩两行：座位一行、出牌带一行。出牌带是唯一的 1fr，
+     空间不够时压的是它，而不是让牌溢到按钮上去。 */
   .dt__arena {
-    grid-template-rows: auto minmax(36px, 1fr) auto;
+    --dt-play-w: 36px;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  /* 四人局：中间那列要同时放对家与自己两手牌，牌再小一档才塞得下。
+     26 是量出来的：两手牌各 1.4×26、加上状态行与间距，正好等于中间那格的高度
+     （844×390 下 93px）。再大就会顶到座位或按钮上。 */
+  .dt__arena.is-quad {
+    --dt-play-w: 26px;
+  }
+
+  /* 对家那手也跟着缩：xs 是 30，比另外三家都大，中间那列就装不下了。 */
+  .dt__arena.is-quad .dt__play--top :deep(.dc) {
+    --dc-w: var(--dt-play-w);
   }
 
   .dt__btn {
@@ -2081,23 +2141,40 @@ onBeforeUnmount(() => {
     margin-top: 4px;
   }
 
-  .dt__play {
-    min-height: 48px;
-  }
-
-  /* 自己出的那一手贴着手牌，用最小的牌：
-     sm 牌 70 高，是这一行把整块顶出容器的元凶（顶上之后正好压在「提示」上）。
-     这两条必须写在 .dt__play 之后：优先级相同，后写的才生效。 */
-  .dt__play--me {
-    min-height: 42px;
-  }
-
-  .dt__play--me :deep(.dc) {
-    --dc-w: 30px;
+  /* 矮屏的空间不够「对家的牌 + 自己的牌 + 状态」三行居中摆，
+     改成贴着底排：多出来的部分往上溢进桌心那片空地，
+     而不是往下压到「提示 / 不要 / 出牌」身上。 */
+  .dt__mid {
+    justify-content: flex-end;
+    gap: 3px;
   }
 
   .dt__tip {
-    font-size: 14px;
+    font-size: 13px;
+  }
+
+  /* 四人局把座位卡收小：三家横排时每张卡原来有 250 多像素宽，
+     顶掉的是中间的出牌带——而横屏只有一百多像素高。
+     牌背那叠在这一档先不画，张数文字还在。 */
+  .dt__arena.is-quad :deep(.ds) {
+    gap: 7px;
+    min-width: 112px;
+    padding: 4px 10px 4px 4px;
+  }
+
+  .dt__arena.is-quad :deep(.ds__avatar) {
+    width: 36px;
+    height: 36px;
+    font-size: 15px;
+  }
+
+  .dt__arena.is-quad :deep(.ds__deck) {
+    display: none;
+  }
+
+  .dt__arena.is-quad :deep(.ds__name) {
+    max-width: 72px;
+    font-size: 12px;
   }
 
   .dt__arena::before {
@@ -2113,13 +2190,11 @@ onBeforeUnmount(() => {
   .dt__arena {
     grid-template-areas:
       'left top right'
-      'status status status'
-      'lplay lplay rplay'
-      'myplay myplay myplay';
+      'mid mid mid'
+      'lplay lplay rplay';
     grid-template-columns: auto minmax(0, 1fr) auto;
-    /* 第二行给 1fr：状态文字要落在中间那张椭圆桌布的中心，
-       出牌区贴着底下的手牌。 */
-    grid-template-rows: auto 1fr auto auto;
+    /* 中间那格给 1fr：出牌与状态落在那张椭圆桌布的中心。 */
+    grid-template-rows: auto 1fr auto;
   }
 
   .dt__cell--top {
@@ -2132,10 +2207,9 @@ onBeforeUnmount(() => {
     grid-template-areas:
       'top top top'
       'left . right'
-      'status status status'
-      'lplay lplay rplay'
-      'myplay myplay myplay';
-    grid-template-rows: auto auto 1fr auto auto;
+      'mid mid mid'
+      'lplay lplay rplay';
+    grid-template-rows: auto auto 1fr auto;
   }
 
   .dt__bottom-label {

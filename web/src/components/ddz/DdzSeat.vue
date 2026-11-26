@@ -9,6 +9,9 @@
       'is-me': isMe,
       'is-empty': !taken,
       'is-offline': offline,
+      'is-from-left': from === 'left',
+      'is-from-right': from === 'right',
+      'is-from-top': from === 'top',
     }"
     :style="{ '--ds-hue': hue }"
   >
@@ -67,7 +70,7 @@
     </Transition>
 
     <Transition name="ds-bubble-pop">
-      <div v-if="bubble" class="ds__bubble">{{ bubble }}</div>
+      <div v-if="bubble" class="ds__bubble" :class="{ 'is-emoji': emojiOnly }">{{ bubble }}</div>
     </Transition>
   </div>
 </template>
@@ -97,8 +100,11 @@ const props = withDefaults(
     note?: string
     // bubble 是聊天气泡，几秒后由父级清掉。
     bubble?: string
+    // from 是这张座位卡在牌桌上的位置。气泡按它决定朝哪边长：
+    // 左家往右、右家往左、对家往下、自己往上，全都朝桌心说话。
+    from?: 'left' | 'right' | 'top' | 'me'
   }>(),
-  { active: false, remainMs: 0, totalMs: 0, isMe: false, note: '', bubble: '' },
+  { active: false, remainMs: 0, totalMs: 0, isMe: false, note: '', bubble: '', from: 'me' },
 )
 
 // 圆周长按半径 46 算（viewBox 是 100×100），与模板里的 r 必须一致。
@@ -148,6 +154,20 @@ const deck = computed(() => backStack(props.player?.count ?? 0, BACK_WIDTH))
 
 const secs = computed(() => Math.max(0, Math.ceil(props.remainMs / 1000)))
 
+// emojiOnly 判断这条聊天是不是「只发了一个表情」。
+// 表情也是文本，用同一套 17px 字号只有指甲盖大，放大成一张贴纸才看得见。
+// 判据是「没有字母、数字、汉字」：表情与标点都不算字，一句话里只要有字就不放大。
+const emojiOnly = computed(() => {
+  const text = props.bubble
+  if (!text) {
+    return false
+  }
+  if (/[\p{L}\p{N}]/u.test(text)) {
+    return false
+  }
+  return Array.from(text).length <= 4
+})
+
 // 剩余比例。夹在 0~1 之间：快照到得晚一点时 remainMs 可能比总时长还大，
 // 不夹的话环会「倒着长」。
 const ratio = computed(() => {
@@ -170,6 +190,8 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 <style scoped>
 .ds {
   position: relative;
+  /* 抬一层：气泡会伸到出牌区上头，不抬的话会被后画的牌盖住半截。 */
+  z-index: 3;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -354,24 +376,35 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
 /* 气泡从座位左边缘往右长，不做水平居中。
    居中的话（left: 50% + translateX(-50%)）绝对定位的可用宽度只有
    「容器宽 - left」这几十像素，一句「17 张牌你能秒我？」会被折成三行。
-   用 max-content 才能按内容撑开，再靠 max-width 兜住长句。 */
+   用 max-content 才能按内容撑开，再靠 max-width 兜住长句。
+   字号与内边距这一版都放大了：原来 15px 缩在牌桌角上，一桌三个人
+   各自一句，没人看得清说的是什么。 */
 .ds__bubble {
   position: absolute;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 10px);
   left: 0;
   width: max-content;
-  max-width: min(260px, calc(100vw - 20px));
-  padding: 9px 14px;
-  border-radius: 10px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 11px 16px;
+  border: 1px solid rgba(255, 214, 143, 0.9);
+  border-radius: 12px;
   background: #fffdf5;
   color: #3d3222;
-  /* 手机上气泡原来 13px，一桌三个人各自一句，缩在牌桌角上根本读不出。
-     放大到 15px 并加宽到 260：一句话最多折两行，读一眼就够了。 */
-  font-size: 15px;
-  font-weight: 500;
+  font-size: 17px;
+  font-weight: 600;
   line-height: 1.4;
   word-break: break-word;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.46),
+    0 0 0 3px rgba(0, 0, 0, 0.16);
+}
+
+/* 只发一个表情时放大成贴纸。表情本身没有笔画粗细，
+   跟一段话同字号会被当成一个错字。 */
+.ds__bubble.is-emoji {
+  padding: 6px 8px;
+  font-size: 34px;
+  line-height: 1.15;
 }
 
 /* 气泡的小尖角：用一个旋转的方块贴在底边左侧（对着头像），
@@ -386,6 +419,37 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   transform: rotate(45deg);
   background: #fffdf5;
   content: '';
+}
+
+/* 对手的气泡一律往「下」挂：三家都坐在牌桌的上半圈，
+   往上长会顶进顶栏（实测右家的气泡正好压住全屏与退出两颗按钮，
+   点都点不到）。往下长正好落在桌心，也就是视线本来就在的地方。 */
+
+/* 右家：气泡从他座位右边往左长（朝桌心），尖角改到右边。
+   默认的 left: 0 会让气泡一直伸到屏幕外去。 */
+.ds.is-from-right .ds__bubble {
+  right: 0;
+  left: auto;
+}
+
+.ds.is-from-right .ds__bubble::after {
+  right: 22px;
+  left: auto;
+}
+
+.ds.is-from-left .ds__bubble,
+.ds.is-from-right .ds__bubble,
+.ds.is-from-top .ds__bubble {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
+/* 尖角翻到上面，指着自己的头像。 */
+.ds.is-from-left .ds__bubble::after,
+.ds.is-from-right .ds__bubble::after,
+.ds.is-from-top .ds__bubble::after {
+  top: -4px;
+  margin-top: 0;
 }
 
 .ds-pop-enter-active,

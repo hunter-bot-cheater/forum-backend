@@ -1,7 +1,7 @@
 <template>
   <div class="dl">
     <header class="dl__head">
-      <h1 class="dl__title">斗地主</h1>
+      <h1 class="dl__title">斗地主对战</h1>
       <div class="dl__tools">
         <button class="dl__tool" type="button" @click="toggleJoin">
           {{ joinOpen ? '收起' : '输入房号' }}
@@ -23,132 +23,259 @@
         placeholder="六位房号"
         @input="onCodeInput"
       />
-      <button class="dl__join-btn" type="submit" :disabled="busy || codeInput.length !== 6">
-        {{ busy ? '进入中…' : '进入' }}
+      <button class="dl__join-btn" type="submit" :disabled="joining || codeInput.length !== 6">
+        {{ joining ? '进入中…' : '进入' }}
       </button>
     </form>
 
-    <div class="dl__grid">
-      <section class="dl__card fs-card">
-        <h2 class="dl__card-title">开一桌</h2>
+    <!-- 两栏骨架与台球大厅一致：自己的牌桌在左，在线名单在右。
+         换页时标题、按钮、卡片的位置都不动，只是内容换了一套。 -->
+    <div class="dl__body">
+      <div class="dl__main">
+        <section class="dl__room">
+          <div class="dl__room-head">
+            <h2 class="dl__room-title">{{ table ? '我的牌桌' : '开一张牌桌' }}</h2>
+            <div v-if="table" class="dl__code">
+              <span class="dl__code-label">房号</span>
+              <span class="dl__code-value">{{ table.code }}</span>
+              <button class="dl__copy" type="button" @click="copyCode">
+                {{ copiedCode ? '已复制' : '复制' }}
+              </button>
+            </div>
+          </div>
 
-        <!-- 人数：两块并排。2 人在前、3 人在后——先坐下两个人是最常见的开局，
-             第三个人随时会被补成机器人。 -->
-        <div class="dl__seats">
-          <button
-            v-for="option in SEAT_OPTIONS"
-            :key="option.seats"
-            class="dl__seat"
-            :class="{ 'is-active': seats === option.seats }"
-            type="button"
-            @click="seats = option.seats"
-          >
-            <span class="dl__seat-name">{{ option.title }}</span>
-            <span class="dl__seat-desc">{{ option.desc }}</span>
-          </button>
-        </div>
+          <!-- 没有桌：先选几个人玩。2 人房开局会补一个机器人，
+               所以文案要说清楚，不然坐进来的人会以为自己掉进了一个 bug。 -->
+          <template v-if="!table">
+            <div class="dl__modes">
+              <button
+                v-for="option in SEAT_OPTIONS"
+                :key="option.seats"
+                class="dl__mode"
+                :class="{ 'is-active': seats === option.seats }"
+                type="button"
+                @click="seats = option.seats"
+              >
+                <span class="dl__mode-name">{{ option.title }}</span>
+                <span class="dl__mode-desc">{{ option.desc }}</span>
+              </button>
+            </div>
 
-        <button class="dl__primary" type="button" :disabled="busy" @click="onCreate">
-          {{ busy ? '开桌中…' : '开一桌' }}
-        </button>
-      </section>
+            <div class="dl__actions">
+              <button class="dl__primary" type="button" :disabled="creating" @click="onCreate">
+                {{ creating ? '开桌中…' : '开一桌' }}
+              </button>
+            </div>
+          </template>
 
-      <section class="dl__card fs-card">
-        <div class="dl__row-head">
-          <h2 class="dl__card-title">在线的玩家</h2>
-          <span class="dl__count">{{ online.length }} 人</span>
-        </div>
-
-        <p v-if="onlineError" class="dl__empty">{{ onlineError }}</p>
-        <p v-else-if="online.length === 0" class="dl__empty">现在没有别人在线。</p>
-        <ul v-else class="dl__list">
-          <li v-for="user in online" :key="user.user_id" class="dl__row">
-            <img v-if="user.avatar" class="dl__avatar" :src="user.avatar" alt="" />
-            <span v-else class="dl__avatar dl__avatar--text">{{ initial(user.nickname) }}</span>
-            <span class="dl__row-name">{{ user.nickname || '玩家 ' + user.user_id }}</span>
-            <button class="dl__pill" type="button" :disabled="inviting !== 0" @click="onInvite(user)">
-              {{ inviting === user.user_id ? '邀请中…' : '邀请' }}
+          <!-- 有桌：分享条、四个座位、一排操作。分享条只在还坐得下人时出现，
+               人满了点开只会得到一句「人满」，等于发了一条坏链接。 -->
+          <template v-else>
+            <button v-if="hasEmptySeat" class="dl__share" type="button" @click="onShare">
+              <span class="dl__share-mark" aria-hidden="true">♠</span>
+              <span class="dl__share-text">
+                <strong>把这张牌桌发给朋友</strong>
+                <span>发到群里，谁先点开谁上桌</span>
+              </span>
+              <span class="dl__share-go">{{ shared ? '已发出' : '发链接' }}</span>
             </button>
-          </li>
-        </ul>
-      </section>
-    </div>
 
-    <!-- 正在打的桌：坐不进去也能进去看，牌是盖着的。 -->
-    <section class="dl__card fs-card dl__live">
-      <div class="dl__row-head">
-        <h2 class="dl__card-title">正在打的桌</h2>
-        <span class="dl__count">{{ live.length }} 桌</span>
+            <div class="dl__seats">
+              <article
+                v-for="slot in seatTiles"
+                :key="slot.seat"
+                class="dl__seat"
+                :class="{ 'is-empty': !slot.taken, 'is-ready': slot.ready, 'is-me': slot.me }"
+              >
+                <div class="dl__seat-tag">{{ slot.tag }}</div>
+                <el-avatar
+                  v-if="slot.taken"
+                  :size="52"
+                  :style="{ backgroundColor: avatarColor(slot.name) }"
+                >
+                  {{ slot.initial }}
+                </el-avatar>
+                <div v-else class="dl__seat-ghost">+</div>
+                <!-- 空位卡只留上方「空位」标签和虚线加号，和台球的空位卡一致：
+                     再补一行「空位」是同一句话说两遍，字还压在加号下面。 -->
+                <template v-if="slot.taken">
+                  <span class="dl__seat-name">{{ slot.name }}</span>
+                  <span class="dl__seat-state">{{ slot.state }}</span>
+                </template>
+              </article>
+            </div>
+
+            <div class="dl__actions">
+              <button class="dl__primary" type="button" @click="enterTable">进入牌桌</button>
+              <button class="dl__second" type="button" @click="inviteOpen = true">邀请</button>
+              <button class="dl__second" type="button" :disabled="leaving" @click="onLeave">
+                {{ leaving ? '退出中…' : '退出' }}
+              </button>
+            </div>
+          </template>
+        </section>
+
+        <!-- 正在进行的对局。没有人在打时整块不出现：
+             一块永远空着的「现在没有对局」比不显示更占地方。 -->
+        <section v-if="live.length > 0" class="dl__live">
+          <div class="dl__panel-head">
+            <h2 class="dl__panel-title">正在进行的对局</h2>
+            <span class="dl__panel-count">{{ live.length }} 桌</span>
+          </div>
+
+          <ul class="dl__list">
+            <li v-for="item in live" :key="item.table_id" class="dl__row">
+              <div class="dl__who">
+                <span class="dl__name">{{ namesOf(item) }}</span>
+                <span class="dl__handle">{{ detailOf(item) }}</span>
+              </div>
+              <!-- 自己正在打的那一桌不能给「观战」：观战连接会以观众身份接进去，
+                   反而把自己的对局连接顶掉。 -->
+              <button v-if="isMine(item)" class="dl__watch" type="button" @click="enterTable">
+                回到牌桌
+              </button>
+              <button v-else class="dl__watch" type="button" @click="watch(item)">观战</button>
+            </li>
+          </ul>
+        </section>
       </div>
 
-      <p v-if="live.length === 0" class="dl__empty">现在没有进行中的牌局。</p>
-      <ul v-else class="dl__list">
-        <li v-for="table in live" :key="table.table_id" class="dl__row">
-          <span class="dl__live-code">{{ table.code }}</span>
-          <span class="dl__live-phase">{{ phaseText(table.phase) }}</span>
-          <span class="dl__live-seats">{{ table.occupied }}/{{ table.capacity }}</span>
-          <!-- 围观数只在有人看的时候出现：0 是一个没用的信息。 -->
-          <span v-if="table.watchers > 0" class="dl__live-watch">{{ table.watchers }} 人围观</span>
-          <button class="dl__pill" type="button" @click="watch(table)">观战</button>
-        </li>
-      </ul>
-    </section>
+      <!-- 在线名单竖在右边并单独滚动：人多的时候页面不该被这张名单拉着一起变长。 -->
+      <aside class="dl__side">
+        <div class="dl__panel-head">
+          <h2 class="dl__panel-title">在线</h2>
+          <span v-if="online.length > 0" class="dl__panel-count">{{ online.length }}</span>
+        </div>
+
+        <div class="dl__side-body">
+          <p v-if="onlineError" class="dl__empty">{{ onlineError }}</p>
+          <p v-else-if="online.length === 0" class="dl__empty">暂无其他人在线</p>
+
+          <ul v-else class="dl__list">
+            <li v-for="person in online" :key="person.user_id" class="dl__row">
+              <el-avatar
+                :size="36"
+                :src="person.avatar || undefined"
+                :style="{ backgroundColor: avatarColor(person.nickname) }"
+              >
+                {{ initials(person.nickname) }}
+              </el-avatar>
+              <span class="dl__name">{{ person.nickname || '有人' }}</span>
+              <!-- 已经邀请过的人按钮变成「已邀请」并禁用：
+                   这条邀请在服务端挂一分钟，连点只会拿到 409 和一句看不懂的说明。 -->
+              <button
+                class="dl__invite"
+                type="button"
+                :disabled="inviting === person.user_id || sentIds.includes(person.user_id)"
+                @click="onInvite(person)"
+              >
+                {{
+                  sentIds.includes(person.user_id)
+                    ? '已邀请'
+                    : inviting === person.user_id
+                      ? '发送中…'
+                      : '邀请'
+                }}
+              </button>
+            </li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 邀请面板：与牌桌里的是同一个组件，弹在大厅上顺手把人叫齐再进去。 -->
+    <DdzInviteSheet
+      v-if="inviteOpen && table"
+      :table-id="table.table_id"
+      :code="table.code"
+      @close="inviteOpen = false"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-// 斗地主大厅：只有一个任务——把人送到牌桌边。
+// 斗地主大厅，结构与台球大厅逐块对齐：标题条、可折叠的输房号、
+// 「我的牌桌」卡 + 在线名单两栏、下面一张「正在进行的对局」。
 //
-// 三块内容：开一桌、在线的玩家（点一下就把自己这张桌推给他）、
-// 正在打的桌（点观战进去看）。与台球大厅是同一套结构，
-// 区别只是斗地主要凑三个人，所以邀请比「报房号」更常用。
+// 大厅不连 WS：牌桌里的推流只有坐下打牌时才需要，为了一张卡开一条连接
+// 不划算。这里靠两个轮询——自己的桌 3 秒一次（要看见谁进来了），
+// 在线与对局列表 8 秒一次（只是入口，慢一点没关系）。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import DdzInviteSheet from '@/components/ddz/DdzInviteSheet.vue'
 import {
   createDdzInvite,
   createDdzTable,
+  getMyDdzTable,
   joinDdzTable,
+  leaveDdzTable,
   listDdzLive,
   listDdzOnline,
   type DdzLiveTable,
+  type DdzMyTable,
   type DdzOnlineUser,
 } from '@/api/ddz'
+import { avatarColor } from '@/utils/avatar'
+import { initials } from '@/utils/format'
+import { seatTilesOf } from '@/game/ddz/seats'
 
 const route = useRoute()
 const router = useRouter()
 
-// 两个选项对应后端的 2/3 人房。2 人房开局会补一个机器人，
-// 所以文案要说清楚，不然坐进来的人会以为自己掉进了一个 bug。
+// 人数选项。2 人房开局会补一个机器人：两个真人各 26 张没有配合可言，
+// 补一位才是能玩的斗地主。4 人是两副牌的四人局。
 const SEAT_OPTIONS = [
   { seats: 2, title: '2 人', desc: '补一个机器人' },
   { seats: 3, title: '3 人', desc: '标准局' },
+  { seats: 4, title: '4 人', desc: '两副牌' },
 ]
+
+// 轮询节奏：自己的桌要快，因为它会决定卡上画「开一桌」还是座位图。
+const ROOM_POLL_MS = 3000
+const LIST_POLL_MS = 8000
 
 const seats = ref(3)
 const codeInput = ref('')
 const joinOpen = ref(false)
-const busy = ref(false)
 
-// 在线名单与正在打的桌。两块都靠轮询：大厅没有 WS 连接，
-// 为它们单独建一条连接不划算，而 8 秒一次、失败静默的请求足够了。
+const creating = ref(false)
+const joining = ref(false)
+const leaving = ref(false)
+const copiedCode = ref(false)
+const shared = ref(false)
+const inviteOpen = ref(false)
+
+// table 是「我此刻坐着的那张桌」。null 表示没坐，卡片显示开桌表单。
+const table = ref<DdzMyTable | null>(null)
 const online = ref<DdzOnlineUser[]>([])
 const live = ref<DdzLiveTable[]>([])
 const onlineError = ref('')
+
+// inviting 是正在发邀请的那个人；sentIds 是本页已经邀请过的人。
 const inviting = ref(0)
-let pollTimer: ReturnType<typeof setInterval> | null = null
+const sentIds = ref<number[]>([])
 
-// myTable 是「我这一屏开好的桌」。邀请要用它的编号；
-// 没有的话点邀请会先开一张（见 onInvite），所以这里只记最近开的那张。
-const myTable = ref<{ id: number; code: string } | null>(null)
+let roomTimer: ReturnType<typeof setInterval> | null = null
+let listTimer: ReturnType<typeof setInterval> | null = null
+let copyTimer: ReturnType<typeof setTimeout> | null = null
 
-// 分享链接里的房号。/ddz/join/123456 落在这个组件上，挂载时自动进桌。
-const linkCode = computed(() => {
+// shareCode 是分享链接 /ddz/join/123456 里的房号。挂载那一刻直接进桌。
+const shareCode = computed(() => {
   const value = route.params.code
-  if (typeof value === 'string') {
+  if (typeof value === 'string' && /^\d{6}$/.test(value)) {
     return value
   }
   return ''
 })
+
+// hasEmptySeat 看还有没有空位。座位图里的空位是服务端给的零值座位，
+// 而「容量」在开局后会小于实际人数（2 人房补到 3 人），所以按座位图算。
+const hasEmptySeat = computed(() => seatTiles.value.some((slot) => !slot.taken))
+
+// seatTiles 是座位图上的一格。推导规则见 game/ddz/seats.ts：
+// 标签、昵称、状态三段文字全部由 my-table 快照算出来，空位只留标签。
+const seatTiles = computed(() => seatTilesOf(table.value))
 
 // toggleJoin 展开/收起输房号。收起时清掉没输完的数字，
 // 免得下次展开还挂着一个半截房号。
@@ -164,46 +291,217 @@ function onCodeInput() {
   codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6)
 }
 
-// goTable 把 table_id 与房号一起带过去。
-// 房号只用于页面顶栏显示与「复制邀请」：服务端认的是 table_id。
+// goTable 把 table_id 与房号一起带过去。房号只用于牌桌顶栏显示，
+// 服务端认的是 table_id。
 function goTable(tableId: number, code: string) {
   void router.push({ path: '/ddz/table/' + tableId, query: { code } })
 }
 
-async function onCreate() {
-  if (busy.value) {
+// flashCopied 是「已复制」那两秒的回显。按钮要自己复位，
+// 否则下一次看房号时会以为它一直卡在已复制。
+function flashCopied() {
+  copiedCode.value = true
+  if (copyTimer) {
+    clearTimeout(copyTimer)
+  }
+  copyTimer = setTimeout(() => {
+    copiedCode.value = false
+  }, 2000)
+}
+
+async function copyCode() {
+  const current = table.value
+  if (!current) {
     return
   }
-  busy.value = true
   try {
-    const table = await createDdzTable(seats.value)
-    myTable.value = { id: table.table_id, code: table.code }
-    goTable(table.table_id, table.code)
+    await navigator.clipboard.writeText(current.code)
+    flashCopied()
+  } catch {
+    // 没有剪贴板权限（http 页面、部分内嵌浏览器）就念给用户听：
+    // 房号本来就写在卡片上，手抄一遍也能用。
+    ElMessage.info('房号 ' + current.code + '，手动记一下')
+  }
+}
+
+// onShare 把邀请链接发出去。手机上走系统分享面板，桌面上复制链接。
+//
+// 链接落到 /ddz/join/:code，点开的人自动进桌；先到先得，
+// 满员之后点开的只能观战——所以分享条只在还有空位时出现。
+async function onShare() {
+  const current = table.value
+  if (!current) {
+    return
+  }
+  const link = window.location.origin + '/ddz/join/' + current.code
+  if (isMobileClient() && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title: '斗地主', text: '来打一局斗地主，房号 ' + current.code, url: link })
+      shared.value = true
+      return
+    } catch {
+      // 用户取消分享也走这里，退回复制，不弹任何提示。
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(link)
+    shared.value = true
+  } catch {
+    ElMessage.info('复制失败，房号 ' + current.code + ' 可以直接报给对方')
+  }
+}
+
+// isMobileClient 判断当前是不是手机 / 平板。桌面上的 navigator.share
+// 接的是系统分享，基本走不通，只在触屏设备上试。
+function isMobileClient(): boolean {
+  const ua = navigator.userAgent
+  if (/Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i.test(ua)) {
+    return true
+  }
+  return /Macintosh/.test(ua) && navigator.maxTouchPoints > 1
+}
+
+async function onCreate() {
+  if (creating.value) {
+    return
+  }
+  creating.value = true
+  try {
+    const created = await createDdzTable(seats.value)
+    goTable(created.table_id, created.code)
   } catch {
     // 失败的提示由请求拦截器统一弹，这里只需要把按钮恢复。
   } finally {
-    busy.value = false
+    creating.value = false
   }
 }
 
 async function onJoin() {
-  if (busy.value || codeInput.value.length !== 6) {
+  if (joining.value || codeInput.value.length !== 6) {
     return
   }
-  busy.value = true
+  joining.value = true
   try {
-    const table = await joinDdzTable(codeInput.value)
-    goTable(table.table_id, table.code)
+    const joined = await joinDdzTable(codeInput.value)
+    goTable(joined.table_id, joined.code)
   } catch {
     // 房号不对 / 桌子散了，服务端给的中文说明已经弹出来了。
   } finally {
-    busy.value = false
+    joining.value = false
   }
 }
 
-// initial 取昵称首字符做头像占位。
-function initial(name: string): string {
-  return (name || '?').slice(0, 1)
+// enterTable 回到自己那张桌。
+function enterTable() {
+  const current = table.value
+  if (!current) {
+    return
+  }
+  goTable(current.table_id, current.code)
+}
+
+// onLeave 退出牌桌。开局之后退出等于把座位交给机器人，
+// 所以先问一句——不打招呼就把一局人交给 AI 是会被骂的。
+async function onLeave() {
+  const current = table.value
+  if (!current || leaving.value) {
+    return
+  }
+  if (current.phase !== 'waiting') {
+    try {
+      await ElMessageBox.confirm('这一局还没打完，退出后会由机器人替你出牌。', '确定退出？', {
+        confirmButtonText: '退出',
+        cancelButtonText: '再打一会',
+        type: 'warning',
+      })
+    } catch {
+      return
+    }
+  }
+  leaving.value = true
+  try {
+    await leaveDdzTable(current.table_id)
+    table.value = null
+    void refreshLists()
+  } catch {
+    // 桌子早就散了也算退出成功，下一次轮询会把卡片刷回「开一桌」。
+  } finally {
+    leaving.value = false
+  }
+}
+
+// onInvite 邀请一个在线的人。邀请必须指向一张具体的桌：
+// 还没开桌就先开一张（用的是当前选的人数），开完直接进桌等人。
+async function onInvite(person: DdzOnlineUser) {
+  if (inviting.value !== 0 || sentIds.value.includes(person.user_id)) {
+    return
+  }
+  inviting.value = person.user_id
+  try {
+    // fresh 表示这张桌是为这次邀请现开的：开完就该坐过去，
+    // 已经坐在桌边的人则留在大厅，让他自己决定什么时候进桌。
+    let fresh = false
+    let tableId = 0
+    let code = ''
+    if (table.value) {
+      tableId = table.value.table_id
+      code = table.value.code
+    } else {
+      const created = await createDdzTable(seats.value)
+      tableId = created.table_id
+      code = created.code
+      fresh = true
+    }
+
+    await createDdzInvite(person.user_id, tableId)
+    sentIds.value = [...sentIds.value, person.user_id]
+    if (fresh) {
+      goTable(tableId, code)
+    }
+  } catch {
+    // 对方已经不在线、或者我有一条待接受的邀请，拦截器会给中文说明。
+  } finally {
+    inviting.value = 0
+  }
+}
+
+// watch 进一桌观战：直接跳过去，坐不上就自动观战。
+function watch(item: DdzLiveTable) {
+  goTable(item.table_id, item.code)
+}
+
+// isMine 判断列表里这一桌是不是我坐着的。
+function isMine(item: DdzLiveTable): boolean {
+  return table.value !== null && table.value.table_id === item.table_id
+}
+
+// namesOf 把一桌人的昵称拼起来。机器人不参与：
+// 「机器人在等」这种话没有信息量，反而会让人以为这桌还缺人。
+function namesOf(item: DdzLiveTable): string {
+  const names: string[] = []
+  for (const player of item.players) {
+    if (player.bot || player.user_id === 0) {
+      continue
+    }
+    names.push(player.nickname || '玩家')
+  }
+  if (names.length === 0) {
+    return '一桌人'
+  }
+  return names.join('、')
+}
+
+// detailOf 是列表里的第二行：房号、阶段、人数，有人围观时补一段。
+function detailOf(item: DdzLiveTable): string {
+  const parts = [
+    '房号 ' + item.code,
+    phaseText(item.phase),
+    item.occupied + '/' + item.capacity + ' 人',
+  ]
+  if (item.watchers > 0) {
+    parts.push(item.watchers + ' 人围观')
+  }
+  return parts.join(' · ')
 }
 
 // phaseText 把阶段翻成人话。
@@ -220,19 +518,23 @@ function phaseText(phase: DdzLiveTable['phase']): string {
   return '等人'
 }
 
-// refreshOnline 拉在线名单。失败时给一行内联说明，不再弹全局红条：
-// 大厅是轮询，一次网络抖动不该把屏幕刷满。
-async function refreshOnline() {
+// refreshTable 拉自己那张桌。失败时沿用上一份：网络抖一下不该把座位图清空。
+async function refreshTable() {
+  try {
+    table.value = await getMyDdzTable()
+  } catch {
+    // 忽略：下一次轮询再补。
+  }
+}
+
+// refreshLists 拉在线名单与正在进行的对局。两者都是入口，失败不弹提示。
+async function refreshLists() {
   try {
     online.value = await listDdzOnline()
     onlineError.value = ''
   } catch {
     onlineError.value = '在线名单暂时拉不到，稍后自动重试。'
   }
-}
-
-// refreshLive 拉正在打的桌。失败就沿用上一份，下一次轮询再补。
-async function refreshLive() {
   try {
     live.value = await listDdzLive()
   } catch {
@@ -240,81 +542,60 @@ async function refreshLive() {
   }
 }
 
-function refreshAll() {
-  void refreshOnline()
-  void refreshLive()
-}
-
-// onInvite 邀请一个在线的人。
-//
-// 邀请必须指向一张具体的桌，所以还没开桌时先开一张，开完直接跳过去等人。
-// 这次开桌用的是当前选的人数。
-async function onInvite(user: DdzOnlineUser) {
-  if (inviting.value !== 0) {
-    return
-  }
-  inviting.value = user.user_id
-  try {
-    let target = myTable.value
-    if (!target) {
-      const table = await createDdzTable(seats.value)
-      target = { id: table.table_id, code: table.code }
-      myTable.value = target
-    }
-    await createDdzInvite(user.user_id, target.id)
-    goTable(target.id, target.code)
-  } catch {
-    // 失败的说明由请求拦截器弹（对方不在线、你已有一条待接受邀请等）。
-  } finally {
-    inviting.value = 0
-  }
-}
-
-// watch 进一桌观战：直接用 table_id 跳过去，坐不上就自动观战。
-function watch(table: DdzLiveTable) {
-  goTable(table.table_id, table.code)
-}
-
 onMounted(() => {
-  refreshAll()
-  // 8 秒一次：比台球的 3 秒慢，因为大厅列表只是入口，
-  // 真正要即时的是牌桌里的状态（那条走 WS）。
-  pollTimer = setInterval(refreshAll, 8000)
+  void refreshTable()
+  void refreshLists()
+  roomTimer = setInterval(() => void refreshTable(), ROOM_POLL_MS)
+  listTimer = setInterval(() => void refreshLists(), LIST_POLL_MS)
 
-  if (linkCode.value) {
-    codeInput.value = linkCode.value
+  // 分享链接落在大厅上：自动填房号并进桌。
+  if (shareCode.value) {
+    codeInput.value = shareCode.value
     joinOpen.value = true
     void onJoin()
   }
 })
 
 onBeforeUnmount(() => {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
+  if (roomTimer) {
+    clearInterval(roomTimer)
+    roomTimer = null
+  }
+  if (listTimer) {
+    clearInterval(listTimer)
+    listTimer = null
+  }
+  if (copyTimer) {
+    clearTimeout(copyTimer)
+    copyTimer = null
   }
 })
 </script>
 
 <style scoped>
+/* 1000px 与台球大厅的 .pl 完全一致：两个大厅共用一个容器宽度，
+   切换「台球 / 斗地主」时返回箭头和标题才会停在原地。
+   这里不跟全站的 --fs-content-max（1120px），否则斗地主会比台球宽 120px，
+   一换页整块内容横向跳 60px。 */
 .dl {
-  max-width: var(--fs-content-max);
+  max-width: 1000px;
   margin: 0 auto;
 }
 
+/* 标题条与台球大厅逐字一致：换页时这一行不动，只有下面的卡片换内容。 */
 .dl__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: 16px;
+  margin-bottom: 16px;
 }
 
 .dl__title {
-  color: var(--fs-text-1);
-  font-size: 20px;
+  margin: 0;
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: 0.01em;
+  color: var(--fs-text-1);
 }
 
 .dl__tools {
@@ -324,12 +605,15 @@ onBeforeUnmount(() => {
 }
 
 .dl__tool {
-  padding: 7px 14px;
-  border: 1px solid var(--fs-line);
-  border-radius: 999px;
-  background: var(--fs-surface);
-  color: var(--fs-text-2);
+  height: 32px;
+  padding: 0 14px;
   font-size: 13px;
+  line-height: 30px;
+  color: var(--fs-text-2);
+  text-decoration: none;
+  background: var(--fs-surface);
+  border: 1px solid var(--fs-line);
+  border-radius: var(--fs-radius-sm);
   cursor: pointer;
 }
 
@@ -338,265 +622,519 @@ onBeforeUnmount(() => {
   color: var(--fs-primary);
 }
 
+/* ── 输房号 ── */
+
 .dl__join {
   display: flex;
-  gap: 8px;
-  margin-bottom: 14px;
+  gap: 10px;
+  margin-bottom: 16px;
 }
 
 .dl__join-input {
   flex: 1;
-  min-width: 0;
-  padding: 9px 12px;
-  border: 1px solid var(--fs-line);
-  border-radius: var(--fs-radius);
-  color: var(--fs-text-1);
+  height: 40px;
+  padding: 0 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 16px;
-  letter-spacing: 0.28em;
-  outline: none;
+  letter-spacing: 3px;
+  color: var(--fs-text-1);
+  background: var(--fs-surface);
+  border: 1px solid var(--fs-line);
+  border-radius: var(--fs-radius-sm);
 }
 
 .dl__join-input:focus {
   border-color: var(--fs-primary);
+  outline: none;
 }
 
 .dl__join-btn {
   flex: none;
-  padding: 9px 20px;
-  border: 1px solid var(--fs-line);
-  border-radius: var(--fs-radius);
-  background: var(--fs-surface);
-  color: var(--fs-text-1);
+  height: 40px;
+  padding: 0 20px;
   font-size: 14px;
-  cursor: pointer;
-}
-
-.dl__join-btn:hover:not(:disabled) {
-  border-color: var(--fs-primary);
+  font-weight: 600;
   color: var(--fs-primary);
+  background: var(--fs-primary-weak);
+  border: none;
+  border-radius: var(--fs-radius-sm);
+  cursor: pointer;
 }
 
 .dl__join-btn:disabled {
   color: var(--fs-text-3);
-  cursor: not-allowed;
+  background: var(--fs-surface-hover);
+  cursor: default;
 }
 
-.dl__grid {
+/* ── 两栏骨架 ── */
+
+.dl__body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 264px;
   gap: 16px;
   align-items: start;
 }
 
-.dl__card {
-  padding: 16px 18px 18px;
+.dl__main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
-.dl__live {
-  margin-top: 16px;
+.dl__side {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 32px);
+  padding: 4px 14px 6px;
+  background: var(--fs-surface);
+  border: 1px solid var(--fs-line);
+  border-radius: var(--fs-radius);
 }
 
-.dl__card-title {
-  color: var(--fs-text-1);
-  font-size: 15px;
-  font-weight: 600;
+.dl__side-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.dl__row-head {
+/* ── 我的牌桌 ── */
+
+.dl__room {
+  padding: 16px;
+  background: var(--fs-surface);
+  border: 1px solid var(--fs-line);
+  border-radius: var(--fs-radius);
+}
+
+.dl__room-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.dl__room-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fs-text-1);
+}
+
+.dl__code {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dl__code-label {
+  font-size: 12px;
+  color: var(--fs-text-3);
+}
+
+/* 房号要能被念出来：等宽字体 + 字距，0 与 6、1 与 7 才分得清。 */
+.dl__code-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  color: var(--fs-text-1);
+}
+
+.dl__copy {
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--fs-text-2);
+  background: var(--fs-surface-hover);
+  border: none;
+  border-radius: var(--fs-radius-sm);
+  cursor: pointer;
+}
+
+/* 人数选择：三块等宽按钮，选中的一块用主色描边 + 浅底。 */
+.dl__modes {
+  display: flex;
   gap: 10px;
 }
 
-.dl__count {
-  color: var(--fs-text-3);
-  font-size: 12px;
-}
-
-/* 人数选择：两块等宽按钮，选中的一块用主色描边 + 浅底。 */
-.dl__seats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin: 14px 0 16px;
-}
-
-.dl__seat {
+.dl__mode {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px;
-  border: 1px solid var(--fs-line);
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px 8px 12px;
+  background: var(--fs-surface-hover);
+  border: 1px solid transparent;
   border-radius: var(--fs-radius);
-  background: var(--fs-surface);
-  color: var(--fs-text-2);
-  text-align: left;
   cursor: pointer;
-  transition:
-    border-color 0.14s ease,
-    background 0.14s ease;
+  transition: border-color 0.16s, background-color 0.16s;
 }
 
-.dl__seat:hover {
-  border-color: #b9d3ff;
+.dl__mode:hover {
+  border-color: var(--fs-line);
 }
 
-.dl__seat.is-active {
+.dl__mode.is-active {
   border-color: var(--fs-primary);
   background: var(--fs-primary-weak);
 }
 
-.dl__seat-name {
-  color: var(--fs-text-1);
-  font-size: 14px;
+.dl__mode-name {
+  font-size: 15px;
   font-weight: 600;
+  color: var(--fs-text-1);
 }
 
-.dl__seat.is-active .dl__seat-name {
+.dl__mode.is-active .dl__mode-name {
   color: var(--fs-primary);
 }
 
-.dl__seat-desc {
-  color: var(--fs-text-3);
+.dl__mode-desc {
   font-size: 12px;
+  color: var(--fs-text-3);
+}
+
+/* 分享条：一整块桌呢绿的台面，与台球大厅那条同款。
+   它最终要出现在聊天窗口里，收链接的人得一眼看出这是一张牌桌。 */
+.dl__share {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  text-align: left;
+  color: #f2f8f4;
+  background: linear-gradient(135deg, #0f6242 0%, #0b4f36 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--fs-radius);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(6, 42, 29, 0.18);
+  cursor: pointer;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.dl__share:hover {
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 12px rgba(6, 42, 29, 0.24);
+}
+
+.dl__share:active {
+  transform: translateY(0);
+}
+
+/* 牌背方块：白底 + 一枚黑桃，纯 CSS 画，任何系统上都是同一个样子。 */
+.dl__share-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  font-size: 18px;
+  color: #b3222b;
+  background: #fffdf5;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.dl__share-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dl__share-text strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dl__share-text span {
+  font-size: 12px;
+  color: rgba(242, 248, 244, 0.72);
+}
+
+.dl__share-go {
+  flex: none;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0b4f36;
+  background: #f2f8f4;
+  border-radius: 999px;
+}
+
+/* 座位图：与台球房间卡同一套卡片，最多四格横向排开。 */
+.dl__seats {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.dl__seat {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px 8px 12px;
+  background: var(--fs-surface-hover);
+  border: 1px solid transparent;
+  border-radius: var(--fs-radius);
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.dl__seat.is-ready {
+  border-color: var(--fs-primary);
+  background: var(--fs-primary-weak);
+}
+
+.dl__seat.is-empty {
+  background: transparent;
+  border: 1px dashed var(--fs-line);
+}
+
+.dl__seat-tag {
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: var(--fs-text-3);
+}
+
+.dl__seat.is-me .dl__seat-tag {
+  color: var(--fs-primary);
+  font-weight: 600;
+}
+
+/* 空位的占位图形与头像同高，四张卡片的高度才对得齐。 */
+.dl__seat-ghost {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin: auto 0;
+  font-size: 22px;
+  color: var(--fs-text-3);
+  background: var(--fs-surface);
+  border-radius: 50%;
+}
+
+.dl__seat-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fs-text-1);
+}
+
+.dl__seat-state {
+  font-size: 12px;
+  color: var(--fs-text-3);
+}
+
+.dl__seat.is-ready .dl__seat-state {
+  color: var(--fs-primary);
+  font-weight: 600;
+}
+
+.dl__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
 }
 
 .dl__primary {
-  width: 100%;
-  padding: 10px 16px;
-  border: none;
-  border-radius: var(--fs-radius);
-  background: var(--fs-primary);
-  color: #fff;
-  font-size: 14px;
+  flex: 1;
+  height: 44px;
+  font-size: 15px;
   font-weight: 600;
+  color: #fff;
+  background: var(--fs-primary);
+  border: none;
+  border-radius: 12px;
   cursor: pointer;
-}
-
-.dl__primary:hover:not(:disabled) {
-  background: var(--fs-primary-hover);
+  transition: opacity 0.15s;
 }
 
 .dl__primary:disabled {
-  background: #c9d8ee;
-  cursor: not-allowed;
+  opacity: 0.45;
+  cursor: default;
 }
 
-/* 名单：一行一个人，右侧一颗「邀请 / 观战」。
-   最多八行就滚动，大厅不该被一张名单拉到页面底部。 */
-.dl__list {
+.dl__second {
+  flex: none;
+  height: 44px;
+  padding: 0 16px;
+  font-size: 14px;
+  color: var(--fs-text-2);
+  background: var(--fs-surface);
+  border: 1px solid var(--fs-line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.dl__second:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── 列表 ── */
+
+.dl__live {
+  padding: 4px 16px 8px;
+  background: var(--fs-surface);
+  border: 1px solid var(--fs-line);
+  border-radius: var(--fs-radius);
+}
+
+.dl__panel-head {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 12px;
-  max-height: 260px;
-  overflow-y: auto;
+  align-items: center;
+  justify-content: space-between;
+  height: 46px;
+}
+
+.dl__panel-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fs-text-1);
+}
+
+.dl__panel-count {
+  font-size: 12px;
+  color: var(--fs-text-3);
+}
+
+.dl__empty {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--fs-text-3);
+}
+
+.dl__list {
+  margin: 0;
+  padding: 0;
   list-style: none;
 }
 
 .dl__row {
   display: flex;
-  flex: none;
   align-items: center;
   gap: 10px;
-  padding: 7px 10px;
-  border: 1px solid var(--fs-line);
-  border-radius: var(--fs-radius);
-  background: var(--fs-surface);
+  padding: 10px 0;
 }
 
-.dl__avatar {
-  width: 30px;
-  height: 30px;
-  flex: none;
-  border-radius: 50%;
-  object-fit: cover;
-  background: var(--fs-primary-weak);
+.dl__row + .dl__row {
+  border-top: 1px solid var(--fs-line);
 }
 
-.dl__avatar--text {
+.dl__who {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--fs-primary);
-  font-size: 14px;
-  font-weight: 600;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
-.dl__row-name {
+.dl__name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--fs-text-1);
-  font-size: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fs-text-1);
 }
 
-.dl__pill {
+.dl__handle {
+  font-size: 12px;
+  color: var(--fs-text-3);
+}
+
+/* 观战是实心小按钮，邀请是浅色描边：同一块面板里「邀请」是主动作。 */
+.dl__watch {
   flex: none;
-  padding: 5px 14px;
-  border: 1px solid var(--fs-primary);
-  border-radius: 999px;
-  background: var(--fs-primary-weak);
-  color: var(--fs-primary);
-  font-size: 13px;
-  font-weight: 600;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  color: #fff;
+  text-decoration: none;
+  background: var(--fs-primary);
+  border: none;
+  border-radius: var(--fs-radius-sm);
   cursor: pointer;
 }
 
-.dl__pill:disabled {
-  border-color: var(--fs-line);
-  background: var(--fs-surface);
-  color: var(--fs-text-3);
-  cursor: not-allowed;
-}
-
-.dl__empty {
-  padding: 14px 2px;
-  color: var(--fs-text-3);
+.dl__invite {
+  flex: none;
+  height: 32px;
+  padding: 0 14px;
   font-size: 13px;
-}
-
-.dl__live-code {
-  flex: none;
-  color: var(--fs-text-1);
-  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.dl__live-phase {
-  flex: none;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--fs-primary-weak);
   color: var(--fs-primary);
-  font-size: 12px;
+  background: var(--fs-primary-weak);
+  border: none;
+  border-radius: var(--fs-radius-sm);
+  cursor: pointer;
 }
 
-.dl__live-seats {
-  color: var(--fs-text-2);
-  font-size: 12px;
-}
-
-.dl__live-watch {
-  flex: 1;
+.dl__invite:disabled {
   color: var(--fs-text-3);
-  font-size: 12px;
+  background: var(--fs-surface-hover);
+  cursor: default;
 }
 
-/* 没有围观人数时，「观战」要自己贴到右端：
-   那一行少了 flex:1 的旁观数，按钮会紧跟在座位数后面，右边空一大块。 */
-.dl__live .dl__pill {
-  margin-left: auto;
-}
-
-/* 窄屏：两块卡片上下排，人数按钮保持两列。 */
-@media (max-width: 720px) {
-  .dl__grid {
+@media (max-width: 860px) {
+  /* 窄屏堆成一列：在线名单接在牌桌卡下面，仍然自己滚动。 */
+  .dl__body {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dl__side {
+    position: static;
+    max-height: 320px;
+  }
+}
+
+@media (max-width: 560px) {
+  /* 手机上房号与标题挤一行会折成两截，让它单独占一行。 */
+  .dl__room-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .dl__seats {
+    gap: 6px;
+    /* 四个人一桌时，390 宽一排四格只剩 79px，头像（52）一放就成了竖条。
+       允许换行后两格一排，每格约 180px，名字与身份都放得下。 */
+    flex-wrap: wrap;
+  }
+
+  .dl__seat {
+    flex: 1 1 calc(50% - 3px);
+    max-width: calc(50% - 3px);
+    padding: 12px 4px 10px;
+  }
+
+  .dl__seat-name {
+    font-size: 12px;
   }
 }
 </style>
