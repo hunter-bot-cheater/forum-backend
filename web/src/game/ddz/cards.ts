@@ -169,6 +169,23 @@ export function seatOrder(you: number, seats: number): number[] {
   return order
 }
 
+// seatSlots 给出屏幕三个方向上各画哪个座位，-1 表示这个方向不画。
+//
+// 座位号递增是顺时针：下家在右、上家在左，四人的对家在上。
+// 两人房只有一位对手，左边必须空着——按 (you-1+2)%2 算出来的还是同一个人，
+// 同一个座位会被画两遍（等人时看到的是两张「空位」，实际只有一个位子）。
+export function seatSlots(you: number, seats: number): { left: number; top: number; right: number } {
+  const count = seats > 0 ? seats : 3
+  // 观战者没有「我」，按座位号铺开：0 号在右、1 号在左，够看清两边是谁。
+  if (you < 0) {
+    return { left: count > 1 ? 1 : -1, top: -1, right: 0 }
+  }
+  const right = (you + 1) % count
+  const left = count <= 2 ? -1 : (you - 1 + count) % count
+  const top = count >= 4 ? (you + 2) % count : -1
+  return { left, top, right }
+}
+
 // backStack 算「对手还剩多少张」那一叠牌背的排布。
 //
 // 张数要能一眼看出来：牌多的时候叠得只露一条边（看着就是厚厚一把），

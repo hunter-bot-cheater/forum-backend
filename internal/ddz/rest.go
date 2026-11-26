@@ -11,18 +11,22 @@ import (
 	"forum-backend/pkg/response"
 )
 
-// Handler 是斗地主的 HTTP 入口：建桌、按房号进桌、看桌面概况。
+// Handler 是斗地主的 HTTP 入口：建桌、按房号进桌、看桌面概况、邀请与在线名单。
 //
-// 开局之后的一切（准备、叫分、出牌、聊天）都在 /api/ws/ddz 上，
+// 开局之后的一切（准备、取消准备、叫分、出牌、聊天）都在 /api/ws/ddz 上，
 // 这里只管「把人送到桌边」这一件事。
 type Handler struct {
 	manager *Manager
 	users   UserBriefs
+	// invites 是进程内唯一的邀请登记表，与台球共用 gamekit 的实现。
+	invites *Invites
+	// hub 负责「谁现在在线」与邀请的实时推送，可以为 nil（测试里不关心推送）。
+	hub Realtime
 }
 
 // NewHandler 由装配层调用。
-func NewHandler(manager *Manager, users UserBriefs) *Handler {
-	return &Handler{manager: manager, users: users}
+func NewHandler(manager *Manager, users UserBriefs, invites *Invites, hub Realtime) *Handler {
+	return &Handler{manager: manager, users: users, invites: invites, hub: hub}
 }
 
 // tableResp 是建桌与进桌的返回。前端拿 table_id 去连 WS，房号只是给人看的。
@@ -69,6 +73,10 @@ func (h *Handler) CreateTable(c *gin.Context) {
 	// 建桌的人先占个座位：不占的话，他把链接发出去之后自己反而要再挤一次，
 	// 而分享链接是「先到先得」——别人先点进来就把位子拿走了。
 	// 此刻还没有 WS 连接，座位先记下人，等连接上来按 userId 认回同一位。
+	//
+	// 占座之前先把他从别的牌桌上摘掉：一个人只能坐一桌，否则旧桌会一直挂着
+	// 一个再也不会动的人——大厅里看着「有人在等」，别人进去还得陪他干等。
+	h.detachOtherTables(c, userID, table.ID())
 	if _, err := table.Join(userID, h.nickname(c.Request.Context(), userID), nil); err != nil {
 		h.manager.Remove(table.ID())
 		response.Error(c, http.StatusBadRequest, "开桌失败，稍后再试")
@@ -198,6 +206,27 @@ func seatOf(table *Table, userID uint) Seat {
 		}
 	}
 	return Spectator
+}
+
+// detachOtherTables 把这个人从除 keep 之外的牌桌上摘掉。
+//
+// 只在「明确要换桌」的两个入口调用：开新桌、接受邀请。WS 重连也会走到 Join，
+// 但那条路不能摘——两个标签页各坐一桌来回重连会互相踢，掉线重连本来就是常态。
+func (h *Handler) detachOtherTables(c *gin.Context, userID uint, keep uint) {
+	for _, table := range h.manager.List() {
+		if table.ID() == keep {
+			continue
+		}
+		seat := seatOf(table, userID)
+		if seat == Spectator {
+			continue
+		}
+		// 失败只可能是「座位刚被断线处理腾掉」或「这张桌刚好关了」，
+		// 两种情形下想要的结果都已经成立，记一行日志就够。
+		if err := table.Leave(seat); err != nil {
+			httputil.LogRequestError(c, "detach ddz table on switch", err)
+		}
+	}
 }
 
 // nickname 查一次昵称，查不到用「玩家+编号」兜住。与 WS 侧同一套规则。

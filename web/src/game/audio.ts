@@ -80,14 +80,20 @@ export type MusicTrack = 'pool' | 'ddz'
 
 // 每小节 8 拍（八分音符）。所有表都按这个数写。
 export const BEATS_PER_BAR = 8
+// 每首曲子多少小节。三张表必须一样长（music.spec.ts 钉死），
+// 循环长度 = BARS_PER_TRACK * BEATS_PER_BAR * 每拍时长。
+//
+// 原来台球 4 小节、斗地主 8 小节，循环一次才 13 秒上下——一段刚起头就重来，
+// 玩家的反馈就是「音乐不要就这么短」。扩到 32 小节之后台球约 101 秒、
+// 斗地主约 56 秒，一局基本听不到回头。
+export const BARS_PER_TRACK = 32
 // 音乐总音量。相对音效低一档：对局里该听见的是撞击声，音乐只是垫底。
 const MUSIC_GAIN = 0.45
 
-// 音名到 MIDI：C4 = 60。只认音名 + 可选 # + 八度这种写法，
-// 表是写死的常量，写错就是 NaN、当场听出来，不做额外容错。
+// 音名到半音数。parseNote 只认「音名 + 可选 # + 八度」这一种写法。
 const SEMITONE: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }
 
-// 音名到 MIDI：C4 = 60。只认音名 + 可选 # + 八度这种写法。
+// 音名到 MIDI：C4 = 60。
 // 认不出返回 null——曲子是写死的常量，写错了应该在用例里当场红，
 // 而不是悄悄弹成中央 C。
 export function parseNote(name: string): number | null {
@@ -108,9 +114,26 @@ function midiToFreq(midi: number): number {
 
 // chordOf 把 'D' / 'Bm' 拆成根音与三度的半音数：大调 4、小调 3。
 // 和弦垫只铺根音、三度、五度三个音，正好够听出大小调。
-function chordOf(name: string): { root: number; third: number } {
+//
+// 表里只写音名不带八度，这里统一补成第 4 八度（低音再往下减 12、和弦垫减 12）。
+// **必须补这层八度**——midiOf 拿到不带数字的 'A' 会退回中央 C（60），
+// 于是整首曲子的和弦听起来一模一样，`chords` 那张表等于没写。
+export function chordOf(name: string): { root: number; third: number } {
   const minor = name.endsWith('m')
-  return { root: midiOf(minor ? name.slice(0, -1) : name), third: minor ? 3 : 4 }
+  const root = midiOf(`${minor ? name.slice(0, -1) : name}4`)
+  return { root, third: minor ? 3 : 4 }
+}
+
+// silentBars 造 count 个全空小节。
+//
+// 台球那首一件打击乐都不放，可三张表又必须一样长，鼓谱只能是一串空格子。
+// 写成循环而不是抄 32 行 '........'：改 BARS_PER_TRACK 时只改一个数。
+function silentBars(count: number): string[] {
+  const bars: string[] = []
+  for (let i = 0; i < count; i += 1) {
+    bars.push('........')
+  }
+  return bars
 }
 
 // MusicDef 是一首曲子：速度、三张表，外加两三个音色开关。
@@ -129,22 +152,62 @@ export interface MusicDef {
 
 // MUSIC 是曲库。台球要安静（一局好几分钟，节奏不能被音乐拽着走），
 // 斗地主要热闹（一局几十秒，安静了像卡住）。
+//
+// 两首都按四段写（A / B / A' / 收尾），每段 8 小节，加起来 32 小节：
+// 段落之间换音区、换和弦落点，听两三分钟不觉得在原地绕圈。
 export const MUSIC: Record<MusicTrack, MusicDef> = {
   pool: {
-    // 76 BPM 的慢板，Am - F - C - G 四个和弦循环，旋律取自 A 小调五声音阶。
-    // 只有和弦垫、低音和旋律，**一件打击乐都不放**：台球厅里没人打拍子，
-    // 而沙锤/木鱼都是用噪声合成的，在这首安静曲子里它们就是唯一的噪声来源
-    // （玩家反馈「背景音乐是噪声」，指的就是这条沙沙声）。
-    // 去掉之后整首只剩纯乐音，音量反而可以抬一点。
+    // 76 BPM 的慢板，Am - F - C - G 为主，中间插一次 Dm - E 转一下调色。
+    // 旋律走 A 小调五声音阶（A C D E G），怎么排都不会撞。
+    // **一件打击乐都不放**：台球厅里没人打拍子，而沙锤/木鱼都是用噪声
+    // 合成的，在这首安静曲子里它们就是唯一的噪声来源（玩家反馈
+    // 「背景音乐是噪声」，指的就是这条沙沙声）。
     bpm: 76,
     melody: [
+      // A 段（1~8）：主题，低音区，只走到第 5 拍。
       'A4 . C5 . E5 . D5 -',
       'C5 . A4 . G4 - . .',
       'E5 . G5 . E5 . D5 .',
       'D5 . B4 . G4 - . .',
+      'A4 . C5 . E5 . A5 .',
+      'G5 . E5 . C5 - . .',
+      'D5 . E5 . G5 . E5 .',
+      'D5 - . . C5 - . .',
+      // B 段（9~16）：整段抬高八度，最后 Dm - E 把和声拉回 A 小调。
+      'E5 . A5 . C6 . A5 -',
+      'G5 . E5 . D5 - . .',
+      'C5 . E5 . G5 . A5 .',
+      'G5 - . . E5 - . .',
+      'A5 . G5 . E5 . D5 .',
+      'C5 . D5 . E5 - . .',
+      'D5 . C5 . A4 . G4 .',
+      'A4 - - - . . . .',
+      // A' 段（17~24）：主题回来，后半句换成往上走。
+      'A4 . C5 . E5 . D5 -',
+      'C5 . A4 . G4 - . .',
+      'E5 . G5 . E5 . D5 .',
+      'D5 . B4 . G4 - . .',
+      'C5 . E5 . G5 . E5 .',
+      'A4 . G4 . E4 - . .',
+      'D4 . E4 . G4 . A4 .',
+      'G4 - . . A4 - . .',
+      // 收尾（25~32）：一句下行接一句上行，末小节停在主音上等下一轮。
+      'E5 . D5 . C5 . A4 .',
+      'C5 . A4 . G4 - . .',
+      'E5 . G5 . D5 . B4 .',
+      'D5 . B4 . G4 - . .',
+      'A4 . C5 . E5 . A5 .',
+      'G5 . E5 . D5 - . .',
+      'C5 . D5 . E5 . G5 .',
+      'A5 - - - . . . .',
     ],
-    chords: ['Am', 'F', 'C', 'G'],
-    drums: ['........', '........', '........', '........'],
+    chords: [
+      'Am', 'F', 'C', 'G', 'Am', 'F', 'C', 'G',
+      'Am', 'F', 'C', 'G', 'Am', 'F', 'Dm', 'E',
+      'Am', 'F', 'C', 'G', 'Am', 'F', 'C', 'G',
+      'Am', 'F', 'C', 'G', 'Am', 'F', 'G', 'Am',
+    ],
+    drums: silentBars(BARS_PER_TRACK),
     leadGain: 0.2,
     pad: true,
     bassFifth: true,
@@ -152,9 +215,10 @@ export const MUSIC: Record<MusicTrack, MusicDef> = {
   ddz: {
     // 138 BPM，D 大调五声音阶（D E F# A B）——五声音阶天生带中国味，
     // 配上木鱼与底鼓就是斗地主那种「热闹但不吵」的底色。
-    // 八小节一段：前四小节起、后四小节落，接上一遍循环不突兀。
+    // 四段各 8 小节，每段结尾换个鼓点花，循环接缝处听不出是拼的。
     bpm: 138,
     melody: [
+      // A 段（1~8）：主题，落在第 3 拍起。
       'D5 . E5 F#5 A5 . F#5 E5',
       'D5 - . B4 A4 - . .',
       'F#5 . A5 . B5 . A5 F#5',
@@ -163,9 +227,42 @@ export const MUSIC: Record<MusicTrack, MusicDef> = {
       'A5 . F#5 E5 D5 - . .',
       'B5 . A5 . F#5 . E5 D5',
       'E5 . D5 - . . . .',
+      // B 段（9~16）：抬高到 A5 以上，末尾长音收在 D6 上。
+      'A5 . B5 . A5 F#5 E5 .',
+      'D5 . E5 . F#5 - . .',
+      'B5 . A5 F#5 . E5 D5 .',
+      'E5 - . . . . . .',
+      'F#5 . A5 . B5 . D6 -',
+      'B5 . A5 . F#5 - . .',
+      'E5 . F#5 . A5 . B5 .',
+      'A5 - - - . . . .',
+      // A' 段（17~24）：主题换一种切法，重音挪到第 2 拍。
+      'D5 . F#5 . A5 . F#5 .',
+      'B4 . D5 . E5 - . .',
+      'F#5 . E5 . D5 . B4 .',
+      'E5 . A4 . B4 - . .',
+      'D5 E5 F#5 A5 B5 . A5 .',
+      'F#5 . E5 . D5 . B4 .',
+      'A4 . B4 . D5 . E5 .',
+      'D5 - - - . . . .',
+      // 收尾（25~32）：一路往上冲到 D6，下一轮从 D5 重新起。
+      'B5 . A5 . F#5 . E5 .',
+      'D5 . E5 . F#5 . A5 .',
+      'B5 . A5 . F#5 . D5 .',
+      'E5 - . . F#5 - . .',
+      'D6 . B5 . A5 . F#5 .',
+      'A5 . B5 . D6 - . .',
+      'E5 . F#5 . A5 . B5 .',
+      'D6 - - - . . . .',
     ],
-    chords: ['D', 'G', 'Bm', 'A', 'D', 'G', 'A', 'D'],
+    chords: [
+      'D', 'G', 'Bm', 'A', 'D', 'G', 'A', 'D',
+      'D', 'G', 'Bm', 'A', 'D', 'G', 'A', 'D',
+      'D', 'G', 'Bm', 'A', 'D', 'G', 'A', 'D',
+      'D', 'G', 'Bm', 'A', 'D', 'G', 'A', 'D',
+    ],
     drums: [
+      // A 段：最朴素的两拍一敲。
       'x.w.x.w.',
       'x..hx.w.',
       'x.w.x.w.',
@@ -174,6 +271,33 @@ export const MUSIC: Record<MusicTrack, MusicDef> = {
       'x..hx.w.',
       'x.w.x.w.',
       'x..hx.ww',
+      // B 段：第 5、6 小节加一个反拍木鱼，第 8 小节收两下。
+      'x.w.x.w.',
+      'x..hx.w.',
+      'x.w.x.w.',
+      'x..hx.w.',
+      'x.w.x.ww',
+      'x..hx.w.',
+      'x.w.x.w.',
+      'x..hx.ww',
+      // A' 段：木鱼挪到第 3 拍，和旋律的重音错开。
+      'x..wx.w.',
+      'x..hx.w.',
+      'x.w.x.w.',
+      'x..hx.ww',
+      'x.w.x.w.',
+      'x..hx.w.',
+      'x.w.x.w.',
+      'x.wwx.ww',
+      // 收尾：第 7 小节密一点，最后一小节用一串木鱼收干净。
+      'x.w.x.w.',
+      'x..hx.w.',
+      'x.w.x.w.',
+      'x..hx.ww',
+      'x.w.x.w.',
+      'x..hx.w.',
+      'x.w.x.ww',
+      'x.hhxwww',
     ],
     leadGain: 0.16,
     pad: false,
@@ -591,8 +715,10 @@ class Sfx {
     }
 
     // 和弦垫：只有慢曲子用，快曲子铺上去会糊成一团。
+    // 铺在根音的低八度上：旋律在 A4~C6 一带活动，垫子必须贴在它下面，
+    // 同一个八度会和旋律抢位置（听感是「主旋律被糊住了」）。
     if (def.pad && beat === 0) {
-      this.pad(when, chord.root, chord.third, stepDur * BEATS_PER_BAR, bus)
+      this.pad(when, chord.root - 12, chord.third, stepDur * BEATS_PER_BAR, bus)
     }
 
     // 鼓：'x' 是底鼓、'w' 是木鱼（斗地主那种敲一下）、'h' 是轻的沙锤。

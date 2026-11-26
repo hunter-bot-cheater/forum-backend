@@ -9,6 +9,7 @@ import {
   passedSeats,
   rankLabel,
   seatOrder,
+  seatSlots,
   selectedCards,
   sortHand,
   suitMark,
@@ -178,6 +179,28 @@ describe('bidChoices', () => {
 describe('seatOrder', () => {
   it('从自己开始按座位号递增，自己的下家在第二位', () => {
     expect(seatOrder(1, 3)).toEqual([1, 2, 0])
+  })
+})
+
+describe('seatSlots', () => {
+  it('三人局：下家在右、上家在左，中间不画对家', () => {
+    expect(seatSlots(0, 3)).toEqual({ left: 2, top: -1, right: 1 })
+    expect(seatSlots(1, 3)).toEqual({ left: 0, top: -1, right: 2 })
+  })
+
+  it('四人局多一个对家在最上面', () => {
+    expect(seatSlots(0, 4)).toEqual({ left: 3, top: 2, right: 1 })
+  })
+
+  it('两人房只剩一个对手：左边不画，否则同一个座位会被画两遍', () => {
+    // (0-1+2)%2 与 (0+1)%2 都是 1——两人房里左右两侧会落到同一个位子上。
+    expect(seatSlots(0, 2)).toEqual({ left: -1, top: -1, right: 1 })
+    expect(seatSlots(1, 2)).toEqual({ left: -1, top: -1, right: 0 })
+  })
+
+  it('观战者按座位号铺开，两个人各占一边', () => {
+    expect(seatSlots(-1, 2)).toEqual({ left: 1, top: -1, right: 0 })
+    expect(seatSlots(-1, 3)).toEqual({ left: 1, top: -1, right: 0 })
   })
 })
 

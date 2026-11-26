@@ -47,3 +47,130 @@ export function leaveDdzTable(tableId: number | string) {
     quiet: true,
   })
 }
+
+// ===== 在线邀请与观战 =====
+//
+// 与台球同一套语义：在线名单只排除「正在牌桌上打」的人，邀请一分钟过期，
+// 一个人同时只能挂一条待接受的邀请。后端的规则在 internal/ddz/invite_rest.go。
+
+// DdzOnlineUser 是「现在能邀请的人」里的一条。
+export interface DdzOnlineUser {
+  user_id: number
+  nickname: string
+  avatar: string
+}
+
+// DdzPlayerBrief 是邀请卡片上的发起人。
+export interface DdzPlayerBrief {
+  user_id: number
+  nickname: string
+  avatar: string
+}
+
+// DdzPendingInvite 是「我收到的邀请」。
+export interface DdzPendingInvite {
+  invite_id: string
+  table_id: number
+  code: string
+  from: DdzPlayerBrief
+  expires_in: number
+}
+
+// DdzInvite 是发出邀请后的返回。
+export interface DdzInvite {
+  invite_id: string
+  table_id: number
+  code: string
+  expires_in: number
+}
+
+// DdzAcceptResult 是接受邀请后的返回，前端拿 table_id 直接跳牌桌页。
+export interface DdzAcceptResult {
+  table_id: number
+  code: string
+}
+
+// DdzLiveTable 是大厅「正在打」列表里的一条。
+export interface DdzLiveTable {
+  table_id: number
+  code: string
+  phase: 'waiting' | 'bidding' | 'playing' | 'settled'
+  capacity: number
+  occupied: number
+  round: number
+  watchers: number
+  players: Array<{
+    seat: number
+    user_id: number
+    nickname: string
+    bot: boolean
+    ready: boolean
+    online: boolean
+    landlord: boolean
+    count: number
+    bid: number
+  }>
+}
+
+// listDdzOnline 拉在线名单。大厅与牌桌的邀请面板都轮询它。
+export function listDdzOnline() {
+  return request<DdzOnlineUser[]>({
+    url: '/ddz/online',
+    method: 'get',
+    // 轮询接口：失败时面板自己有错误态，不要再弹全局红条。
+    quiet: true,
+  })
+}
+
+// listDdzLive 拉正在进行的牌桌，供大厅挑一桌观战。
+export function listDdzLive() {
+  return request<DdzLiveTable[]>({
+    url: '/ddz/live',
+    method: 'get',
+    quiet: true,
+  })
+}
+
+// listPendingDdzInvites 拉我收到的、还没处理的邀请。
+export function listPendingDdzInvites() {
+  return request<DdzPendingInvite[]>({
+    url: '/ddz/invites/pending',
+    method: 'get',
+    quiet: true,
+  })
+}
+
+// createDdzInvite 邀请一个人进我这一桌。
+export function createDdzInvite(toUserId: number, tableId: number) {
+  return request<DdzInvite>({
+    url: '/ddz/invites',
+    method: 'post',
+    data: { to_user_id: toUserId, table_id: tableId },
+  })
+}
+
+// acceptDdzInvite 接受邀请。不必先坐下：服务端会先把座位占下来。
+export function acceptDdzInvite(inviteId: string) {
+  return request<DdzAcceptResult>({
+    url: '/ddz/invites/' + inviteId + '/accept',
+    method: 'post',
+  })
+}
+
+// declineDdzInvite 拒绝邀请。
+export function declineDdzInvite(inviteId: string) {
+  return request<null>({
+    url: '/ddz/invites/' + inviteId + '/decline',
+    method: 'post',
+    quiet: true,
+  })
+}
+
+// cancelDdzInvite 撤回我发出去的邀请。
+export function cancelDdzInvite(inviteId: string) {
+  return request<null>({
+    url: '/ddz/invites/' + inviteId + '/cancel',
+    method: 'post',
+    quiet: true,
+  })
+}

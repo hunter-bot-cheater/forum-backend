@@ -723,3 +723,66 @@ func TestBotBidCountsBigCards(t *testing.T) {
 		})
 	}
 }
+
+// TestTableUnready 准备可以取消：取消之后别人准备好了也不开局，重复取消不报错。
+//
+// 这是用户明确要的一条：点了准备才发现人没齐、或者想换桌，总得能退回来。
+func TestTableUnready(t *testing.T) {
+	table := newTestTable(t, 3)
+	conns := seatPlayers(t, table, 2)
+
+	if err := table.Ready(0); err != nil {
+		t.Fatalf("准备失败：%v", err)
+	}
+	if !table.Snapshot(0).Players[0].Ready {
+		t.Fatal("准备之后应当显示已准备")
+	}
+
+	if err := table.Unready(0); err != nil {
+		t.Fatalf("取消准备失败：%v", err)
+	}
+	if table.Snapshot(0).Players[0].Ready {
+		t.Fatal("取消之后不该还是已准备")
+	}
+
+	// 另一个人准备好了也不该开局：取消的那位还没准备。
+	if err := table.Ready(1); err != nil {
+		t.Fatalf("1 号位准备失败：%v", err)
+	}
+	if phase := table.Snapshot(0).Phase; phase != PhaseWaiting {
+		t.Fatalf("还有人没准备就开局了，阶段 %s", phase)
+	}
+
+	// 同桌的人要能看到「他取消了」：广播里 0 号位必须变回未准备。
+	if view := conns[1].last(t); view.Players[0].Ready {
+		t.Fatal("同桌看到的 0 号位应当已经取消准备")
+	}
+
+	// 重复取消：前端按钮是同一个位置切换的，双击不该弹红条。
+	if err := table.Unready(0); err != nil {
+		t.Fatalf("重复取消应当无副作用，实际 %v", err)
+	}
+
+	// 再准备一次仍然能正常开局（取消不该把这个人卡死）。
+	if err := table.Ready(0); err != nil {
+		t.Fatalf("重新准备失败：%v", err)
+	}
+	if phase := table.Snapshot(0).Phase; phase != PhaseBidding {
+		t.Fatalf("两个人都准备好之后应当进入叫地主，实际 %s", phase)
+	}
+}
+
+// TestTableUnreadyRejects 座位不对、阶段不对都要明确拒绝。
+func TestTableUnreadyRejects(t *testing.T) {
+	table := newTestTable(t, 3)
+	seatPlayers(t, table, 2)
+
+	if err := table.Unready(2); !errors.Is(err, ErrNotSeated) {
+		t.Fatalf("空位取消准备应当返回 ErrNotSeated，实际 %v", err)
+	}
+
+	readyAll(t, table)
+	if err := table.Unready(0); !errors.Is(err, ErrNotWaiting) {
+		t.Fatalf("开局之后取消准备应当返回 ErrNotWaiting，实际 %v", err)
+	}
+}

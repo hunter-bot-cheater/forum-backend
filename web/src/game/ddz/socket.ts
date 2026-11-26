@@ -50,6 +50,12 @@ export class DdzSocket extends ReconnectingSocket<DdzDownMessage> {
     return this.send('ready', {})
   }
 
+  // unready 取消准备。点错了、或者想等人齐了再开，都要能退回来。
+  // 服务端把它当成幂等操作：本来就没准备时什么也不做，不会回错误。
+  unready(): number {
+    return this.send('unready', {})
+  }
+
   // bid 叫分。0 是不叫，1~3 是分值，必须严格高于当前最高分。
   bid(score: number): number {
     return this.send('bid', { score })

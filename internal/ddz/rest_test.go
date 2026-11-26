@@ -24,6 +24,8 @@ type apiBody struct {
 // 这里只关心 handler 拿到 userID 之后做了什么。
 type restServer struct {
 	manager *Manager
+	invites *Invites
+	hub     *fakeHub
 	router  *gin.Engine
 }
 
@@ -32,7 +34,9 @@ func newRestServer(t *testing.T) *restServer {
 	gin.SetMode(gin.TestMode)
 
 	manager := NewManager()
-	handler := NewHandler(manager, fakeBriefs{})
+	invites := NewInvites()
+	hub := newFakeHub()
+	handler := NewHandler(manager, fakeBriefs{}, invites, hub)
 
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
@@ -47,8 +51,15 @@ func newRestServer(t *testing.T) *restServer {
 	router.POST("/api/ddz/tables/join", handler.JoinTable)
 	router.GET("/api/ddz/tables/:id", handler.Table)
 	router.POST("/api/ddz/tables/:id/leave", handler.LeaveTable)
+	router.GET("/api/ddz/online", handler.Online)
+	router.GET("/api/ddz/live", handler.Live)
+	router.GET("/api/ddz/invites/pending", handler.PendingInvites)
+	router.POST("/api/ddz/invites", handler.CreateInvite)
+	router.POST("/api/ddz/invites/:id/accept", handler.AcceptInvite)
+	router.POST("/api/ddz/invites/:id/decline", handler.DeclineInvite)
+	router.POST("/api/ddz/invites/:id/cancel", handler.CancelInvite)
 
-	return &restServer{manager: manager, router: router}
+	return &restServer{manager: manager, invites: invites, hub: hub, router: router}
 }
 
 // do 发一次请求，返回状态码与解析后的包体。
@@ -263,7 +274,7 @@ func TestRestNicknameFallback(t *testing.T) {
 	}
 	for name, c := range cases {
 		manager := NewManager()
-		handler := NewHandler(manager, c.briefs)
+		handler := NewHandler(manager, c.briefs, NewInvites(), nil)
 		router := gin.New()
 		router.Use(func(c *gin.Context) { c.Set("userID", uint(5)) })
 		router.POST("/api/ddz/tables", handler.CreateTable)
@@ -303,5 +314,41 @@ func TestRestLeaveClosedTable(t *testing.T) {
 	code, _ := server.do(t, http.MethodPost, "/api/ddz/tables/"+strconv.FormatUint(uint64(created.TableID), 10)+"/leave", "1", "")
 	if code != http.StatusConflict {
 		t.Fatalf("关掉的桌子退出应当 409，实际 %d", code)
+	}
+}
+
+// TestRestCreateTableMovesSeat 一个人只能坐一桌：开第二桌时旧桌的座位要腾出来。
+//
+// 不腾的话旧桌会一直挂着一个再也不会动的人：大厅的「正在打的桌」里看着有人在等，
+// 别人点进去还得陪他干等（只有真开打了才会转成机器人）。
+func TestRestCreateTableMovesSeat(t *testing.T) {
+	server := newRestServer(t)
+
+	_, first := server.do(t, http.MethodPost, "/api/ddz/tables", "7", `{"seats":3}`)
+	old := dataOf[tableResp](t, first)
+
+	_, second := server.do(t, http.MethodPost, "/api/ddz/tables", "7", `{"seats":3}`)
+	now := dataOf[tableResp](t, second)
+	if now.TableID == old.TableID {
+		t.Fatal("第二次开桌应当是一张新桌")
+	}
+
+	oldTable, ok := server.manager.Get(old.TableID)
+	if !ok {
+		t.Fatal("旧桌不该被回收")
+	}
+	view := oldTable.Snapshot(Spectator)
+	for _, p := range view.Players {
+		if p.UserID == 7 {
+			t.Fatalf("旧桌的座位应当腾空，实际还坐在 %d 号位", p.Seat)
+		}
+	}
+
+	newTable, ok := server.manager.Get(now.TableID)
+	if !ok {
+		t.Fatal("新桌应当已经登记")
+	}
+	if got := newTable.Snapshot(Spectator).Players[0].UserID; got != 7 {
+		t.Fatalf("新桌 0 号位应当是他，实际 %d", got)
 	}
 }

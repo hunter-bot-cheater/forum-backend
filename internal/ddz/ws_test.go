@@ -615,7 +615,7 @@ func TestNicknameFallbacks(t *testing.T) {
 	}
 
 	// REST 侧同一套规则。
-	rest := NewHandler(NewManager(), nil)
+	rest := NewHandler(NewManager(), nil, NewInvites(), nil)
 	if got := rest.nickname(ctx, 9); got != "玩家9" {
 		t.Fatalf("REST 侧也应当兜底成 玩家9，实际 %q", got)
 	}

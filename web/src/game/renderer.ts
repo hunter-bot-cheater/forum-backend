@@ -1705,8 +1705,8 @@ let shadeLayer: HTMLCanvasElement | null = null
 // ballShade 取（必要时生成）一张边长为 side 的球面明暗层。
 //
 // 明暗按参考录屏的球重新标过：顶灯压在球的中上部，亮部是一大片柔和的亮区
-// （最亮处偏白，约占球面三成），暗部集中在底部与右下，轮廓一圈压到本色五成
-// 左右——不再是从前那块「左上死白、右下近黑」的塑料球。
+// （最亮处偏白，约占球面三成），暗部只落在背光的右下角，球顶与左侧轮廓
+// 保持本色——不再是从前那块「左上死白、右下近黑」的塑料球，也没有整圈黑箍。
 //
 // 高光单独用一层径向渐变画，不再用硬边椭圆：硬边椭圆在三十来像素的球上
 // 只剩一个白点，看起来像贴片；渐变收边才是抛光树脂被灯照出来的那条亮带。
@@ -1732,15 +1732,11 @@ function ballShade(side: number): HTMLCanvasElement | null {
   // 主体光照。亮心在球的正中偏上，而不是偏左上：录屏里十六颗球的高光
   // 都压在球顶（台灯是顶光），偏得太靠左会让球看起来在往左滚。
   //
-  // 亮度分布是「中间略亮、边上明显暗」：球面法线越接近轮廓越背离光源，
-  // 真实台球的轮廓一圈本来就暗，全靠这一圈才有体积。峰值只给 0.24 白，
-  // 再多球色就被冲淡了——一号球会变成奶黄球、八号球发灰。
-  //
-  // 暗的那一段起点与深度都收过一档（原 0.72/0.1、0.9/0.32、1.0/0.52）：
-  // 0.52 的黑在球缘压出来的一圈比台呢还暗，绿球看着像描了一道黑边——
-  // 手机上球只有十来像素，这一圈占了边缘两三像素，就是「球周围有黑色」。
-  // 现在 1.0 处只到 0.26：绿球的边缘亮度与台呢基本持平，圈的形状还在，
-  // 但不再是一条黑箍。改这个数前先量「球缘亮度 / 台呢亮度」，别凭感觉。
+  // 这一层**只加亮、不压暗**。曾经在渐变末尾挂了几个黑标（0.72/0.1、
+  // 0.9/0.32、1.0/0.52，后来收到 0.8/0.06、0.93/0.16、1.0/0.26），代价是
+  // 不管从哪个方向看，轮廓一圈都比球心暗三到五成。手机上球只有十来像素，
+  // 这一圈就是两三个像素的黑边，用户的原话是「这些球为什么都有点黑呢 边缘」。
+  // 暗部改由下面那条斜向渐变负责：光从左上打来，只有右下该暗。
   const shade = ctx.createRadialGradient(
     c - c * 0.16,
     c - c * 0.34,
@@ -1749,13 +1745,21 @@ function ballShade(side: number): HTMLCanvasElement | null {
     c * 1.0,
     c * 1.02,
   )
-  shade.addColorStop(0, 'rgba(255, 255, 255, 0.24)')
-  shade.addColorStop(0.26, 'rgba(255, 255, 255, 0.11)')
-  shade.addColorStop(0.52, 'rgba(255, 255, 255, 0)')
-  shade.addColorStop(0.8, 'rgba(0, 0, 0, 0.06)')
-  shade.addColorStop(0.93, 'rgba(0, 0, 0, 0.16)')
-  shade.addColorStop(1, 'rgba(0, 0, 0, 0.26)')
+  shade.addColorStop(0, 'rgba(255, 255, 255, 0.22)')
+  shade.addColorStop(0.3, 'rgba(255, 255, 255, 0.09)')
+  shade.addColorStop(0.55, 'rgba(255, 255, 255, 0)')
   ctx.fillStyle = shade
+  ctx.fillRect(0, 0, side, side)
+
+  // 方向阴影：一条从左上到右下的斜向渐变，只有背光的右下角变暗。
+  // 同心圆渐变在四个方向上都一样暗，那正是「黑箍」的来源；斜向渐变让
+  // 球顶和左侧轮廓保持本色，收暗只发生在右下，看起来才像被顶灯照着。
+  // 终值 0.24 与原来那个 0.26 差不多，但它只覆盖右下这一侧。
+  const body = ctx.createLinearGradient(c * 0.08, c * 0.08, side * 0.96, side * 0.96)
+  body.addColorStop(0, 'rgba(0, 0, 0, 0)')
+  body.addColorStop(0.5, 'rgba(0, 0, 0, 0.03)')
+  body.addColorStop(1, 'rgba(0, 0, 0, 0.24)')
+  ctx.fillStyle = body
   ctx.fillRect(0, 0, side, side)
 
   // 高光带：球顶偏左的一条横亮带。参考录屏里十六颗球的高光都是横着铺开的
@@ -1774,13 +1778,14 @@ function ballShade(side: number): HTMLCanvasElement | null {
   ctx.fillRect(-side, -side, side * 2, side * 2)
   ctx.restore()
 
-  // 底下贴台的那一条暗弧。球不是浮在台呢上的，接触点附近要压一点，
-  // 否则球像一块圆形贴纸。用竖直渐变而不是整圈压暗：整圈会让球看起来
-  // 套了个黑箍，而台面反光其实只挡得住下半边的光。
-  const contact = ctx.createLinearGradient(0, c * 0.6, 0, side)
-  contact.addColorStop(0, 'rgba(0, 0, 0, 0)')
-  contact.addColorStop(1, 'rgba(0, 0, 0, 0.15)')
-  ctx.fillStyle = contact
+  // 极薄的一圈收边，只占半径最外的 6%。它的作用不是「压暗边缘」，而是把
+  // 抗锯齿留下的半透明像素压实：没有它，球缩到十来像素时轮廓是一刀切的
+  // 硬圆，贴在台呢上像一枚贴纸。0.1 的黑在这个宽度上看不出颜色变化，
+  // 只让球「有边界但不发黑」——再深就又回到用户说的那道黑边了。
+  const rim = ctx.createRadialGradient(c, c, c * 0.94, c, c, c)
+  rim.addColorStop(0, 'rgba(0, 0, 0, 0)')
+  rim.addColorStop(1, 'rgba(0, 0, 0, 0.1)')
+  ctx.fillStyle = rim
   ctx.fillRect(0, 0, side, side)
 
   shadeLayer = canvas

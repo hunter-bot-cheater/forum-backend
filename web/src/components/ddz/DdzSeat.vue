@@ -7,7 +7,7 @@
     :class="{
       'is-active': active,
       'is-me': isMe,
-      'is-empty': !player,
+      'is-empty': !taken,
       'is-offline': offline,
     }"
     :style="{ '--ds-hue': hue }"
@@ -108,8 +108,20 @@ const CIRCUMFERENCE = 2 * Math.PI * 46
 // 又不至于每次进入同一桌就换一套颜色。
 const hue = computed(() => [8, 205, 145, 268][props.seat % 4])
 
-const name = computed(() => {
+// taken 表示这个座位真的坐了人。
+//
+// 服务端对空座位也发一条 PlayerView（只有 seat 与 bid=-1，user_id 为 0），
+// 所以「player 不是 null」不等于「有人坐」。只判 null 的话空位会显示成
+// 「玩家 / 离线」——看着像有人掉线走了，实际上是在等人进来。
+const taken = computed(() => {
   if (!props.player) {
+    return false
+  }
+  return props.player.user_id > 0 || props.player.bot
+})
+
+const name = computed(() => {
+  if (!taken.value || !props.player) {
     return '空位'
   }
   return props.player.nickname || '玩家'
@@ -118,7 +130,7 @@ const name = computed(() => {
 // 头像只放一个字：昵称可能很长，字号一缩就看不清了。
 // 机器人用「机」，空位用问号。
 const initial = computed(() => {
-  if (!props.player) {
+  if (!taken.value || !props.player) {
     return '?'
   }
   if (props.player.bot) {
@@ -128,7 +140,7 @@ const initial = computed(() => {
 })
 
 const landlord = computed(() => props.player?.landlord === true)
-const offline = computed(() => !!props.player && !props.player.online && !props.player.bot)
+const offline = computed(() => taken.value && !!props.player && !props.player.online && !props.player.bot)
 
 // deck 是右侧那叠牌背的排布。没有手牌（准备阶段、观战）时宽度是 0，
 // 模板用 width > 0 判断要不要画，不用再单独判一次阶段。
@@ -348,12 +360,15 @@ const offset = computed(() => CIRCUMFERENCE * (1 - ratio.value))
   bottom: calc(100% + 8px);
   left: 0;
   width: max-content;
-  max-width: min(220px, calc(100vw - 24px));
-  padding: 6px 11px;
-  border-radius: 8px;
+  max-width: min(260px, calc(100vw - 20px));
+  padding: 9px 14px;
+  border-radius: 10px;
   background: #fffdf5;
   color: #3d3222;
-  font-size: 13px;
+  /* 手机上气泡原来 13px，一桌三个人各自一句，缩在牌桌角上根本读不出。
+     放大到 15px 并加宽到 260：一句话最多折两行，读一眼就够了。 */
+  font-size: 15px;
+  font-weight: 500;
   line-height: 1.4;
   word-break: break-word;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);

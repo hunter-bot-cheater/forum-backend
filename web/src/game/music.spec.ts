@@ -5,9 +5,16 @@
 // 或者延音跨到下一小节——听感上是「卡了一下」，在浏览器里极难定位。
 // 这里把结构性的东西全部钉死。
 import { describe, expect, it } from 'vitest'
-import { BEATS_PER_BAR, MUSIC, parseNote } from './audio'
+import { BEATS_PER_BAR, MUSIC, chordOf, parseNote } from './audio'
 
 const tracks = Object.keys(MUSIC) as Array<keyof typeof MUSIC>
+
+// loopSeconds 算一首曲子的循环时长：一小节 8 个八分音符，每拍 60/(bpm*2) 秒。
+function loopSeconds(name: keyof typeof MUSIC): number {
+  const def = MUSIC[name]
+  const stepDur = 60 / (def.bpm * 2)
+  return def.melody.length * BEATS_PER_BAR * stepDur
+}
 
 describe('背景音乐的谱子', () => {
   it('两首曲子都在', () => {
@@ -53,6 +60,36 @@ describe('背景音乐的谱子', () => {
         const root = minor ? chord.slice(0, -1) : chord
         expect(parseNote(`${root}4`), `${name} 的和弦 ${chord}`).not.toBeNull()
       }
+    }
+  })
+
+  it('和弦根音按表走，不会全落回中央 C', () => {
+    // 表里只写音名（'Am' / 'F'），chordOf 负责补第 4 八度。漏了这一层，
+    // midiOf 拿到的是一串认不出的裸音名、全部退回 60，四段和声就一模一样。
+    expect(chordOf('Am').root).toBe(parseNote('A4'))
+    expect(chordOf('F').root).toBe(parseNote('F4'))
+    expect(chordOf('Bm').third).toBe(3)
+    expect(chordOf('D').third).toBe(4)
+    for (const name of tracks) {
+      const roots = new Set<number>()
+      for (const chord of MUSIC[name].chords) {
+        roots.add(chordOf(chord).root)
+      }
+      // 一首曲子至少要用到三个不同的根音，否则「和弦进行」名不副实。
+      expect(roots.size, `${name} 的根音种类`).toBeGreaterThanOrEqual(3)
+      // 也不该跑到中音区以外：根音定在第 4 八度（60~71）。
+      for (const root of roots) {
+        expect(root).toBeGreaterThanOrEqual(60)
+        expect(root).toBeLessThanOrEqual(71)
+      }
+    }
+  })
+
+  it('循环不能太短，一段听两句就重来', () => {
+    // 原来台球 4 小节（12.6 秒）、斗地主 8 小节（13.9 秒），玩家的原话是
+    // 「这个音乐不要就这么短」。这里把下限钉在 45 秒：再短就回到那个毛病了。
+    for (const name of tracks) {
+      expect(loopSeconds(name), `${name} 的循环时长`).toBeGreaterThan(45)
     }
   })
 

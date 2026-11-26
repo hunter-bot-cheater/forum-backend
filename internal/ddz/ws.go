@@ -25,6 +25,8 @@ import (
 const (
 	// CmdReady 准备。所有在座真人都准备好就自动开局。
 	CmdReady = "ready"
+	// CmdUnready 取消准备。点错了、或者想等人齐，都要能退回来。
+	CmdUnready = "unready"
 	// CmdBid 叫分，data 是 {"score": 0~3}。
 	CmdBid = "bid"
 	// CmdPlay 出牌，data 是 {"cards": [{"rank": 1~15, "suit": 0~3}]}。
@@ -197,6 +199,8 @@ func (h *WSHandler) dispatch(table *Table, seat Seat, conn *gamekit.Conn, msg ga
 	switch msg.Type {
 	case CmdReady:
 		err = table.Ready(seat)
+	case CmdUnready:
+		err = table.Unready(seat)
 	case CmdBid:
 		var payload struct {
 			Score int `json:"score"`

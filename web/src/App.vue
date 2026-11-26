@@ -17,12 +17,16 @@
        这两个页面自己的 onMounted 已经补过 pool.initWS()，推送进得来，
        缺的只是这一层渲染。 -->
   <InviteRequest />
+  <!-- 斗地主的邀请卡片同样是全局的：邀请到达时用户可能在任何页面，
+       包括不套 Layout 的牌桌与回放页。 -->
+  <DdzInviteToast />
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import InviteRequest from '@/components/pool/InviteRequest.vue'
+import DdzInviteToast from '@/components/ddz/DdzInviteToast.vue'
 
 const route = useRoute()
 

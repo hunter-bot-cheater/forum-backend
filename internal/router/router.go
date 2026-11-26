@@ -223,7 +223,10 @@ func New(deps Deps) (*gin.Engine, error) {
 	// 斗地主的牌桌只在内存里：没有战绩与回放要落库，所以不需要 store。
 	// 昵称复用 userSvc，与台球一致——名字只能由服务端查，不能让客户端自报。
 	ddzWS := ddz.NewWSHandler(deps.Ddz, deps.JWT, userSvc, deps.WSOrigins)
-	ddzRest := ddz.NewHandler(deps.Ddz, userSvc)
+	// 邀请与台球共用 gamekit 的登记表实现，但各建一份：两条玩法线的邀请
+	// 不该互相顶掉（打台球时挂着的一条邀请，不该挡住斗地主的邀请）。
+	ddzInvites := ddz.NewInvites()
+	ddzRest := ddz.NewHandler(deps.Ddz, userSvc, ddzInvites, deps.Hub)
 
 	// 私信的展示信息同样走 user.Briefs，所以只要 userSvc，不需要 follow。
 	messageSvc := message.NewService(deps.DB, userSvc)
@@ -445,12 +448,20 @@ func New(deps Deps) (*gin.Engine, error) {
 			// 观战列表读的是内存里的 actor（正在打的对局），与上面的读库两条路。
 			auth.GET("/pool/live", poolRest.Live)
 
-			// ——斗地主—— 只有「开桌、进桌、看桌、离桌」四条：
-			// 开局之后的准备、叫分、出牌都在 /api/ws/ddz 上。
+			// ——斗地主—— 开桌、进桌、看桌、离桌四条，外加邀请与观战列表：
+			// 开局之后的准备、取消准备、叫分、出牌都在 /api/ws/ddz 上。
 			auth.POST("/ddz/tables", ddzRest.CreateTable)
 			auth.POST("/ddz/tables/join", ddzRest.JoinTable)
 			auth.GET("/ddz/tables/:id", ddzRest.Table)
 			auth.POST("/ddz/tables/:id/leave", ddzRest.LeaveTable)
+			// 大厅的三块：谁能邀请、哪桌能围观、我收到了谁的邀请。
+			auth.GET("/ddz/online", ddzRest.Online)
+			auth.GET("/ddz/live", ddzRest.Live)
+			auth.GET("/ddz/invites/pending", ddzRest.PendingInvites)
+			auth.POST("/ddz/invites", ddzRest.CreateInvite)
+			auth.POST("/ddz/invites/:id/accept", ddzRest.AcceptInvite)
+			auth.POST("/ddz/invites/:id/decline", ddzRest.DeclineInvite)
+			auth.POST("/ddz/invites/:id/cancel", ddzRest.CancelInvite)
 
 			// ——读接口—— 封禁只限制「制造内容」，不限制看内容：
 			// 把人也一并挡在外面，等于让他连自己以前发的东西都翻不到。

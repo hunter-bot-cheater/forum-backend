@@ -89,6 +89,17 @@ describe('DdzSeat 状态标记', () => {
     expect(wrapper.find('.ds__deck').exists()).toBe(false)
   })
 
+  it('服务端发的空座位（user_id 为 0）也算空位，不能写成「玩家 / 离线」', () => {
+    // 等待阶段服务端对每个座位都发一条 PlayerView，空位只有 seat 与 bid=-1。
+    // 只判 player 是否为 null 的话，这里会被当成「一个昵称为空的玩家」，
+    // 渲染出「玩家 / 离线」——看着像有人掉线跑了，实际只是在等人进来。
+    const wrapper = root({ player: player({ user_id: 0, nickname: '', online: false }), seat: 3 })
+    expect(wrapper.find('.ds').classes()).toContain('is-empty')
+    expect(wrapper.find('.ds__name').text()).toBe('空位')
+    expect(wrapper.find('.ds__initial').text()).toBe('?')
+    expect(wrapper.find('.ds__flag--warn').exists()).toBe(false)
+  })
+
   it('只有地主戴标记：另外两家按规则必然都是农民，不必再贴一个', () => {
     const lord = root({ player: player({ landlord: true }), seat: 1 })
     expect(lord.find('.ds__badge').text()).toBe('地主')

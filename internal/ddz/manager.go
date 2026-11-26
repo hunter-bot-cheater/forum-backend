@@ -2,6 +2,7 @@ package ddz
 
 import (
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -75,6 +76,9 @@ func (m *Manager) Create(capacity int, opts Options) (*Table, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	// 房号写进牌桌本身：邀请要带上房号（对方可能不看链接，只看到六个数字），
+	// 而大厅列表里也要显示它。登记之后再写就会有并发读者。
+	table.code = code
 	m.seq++
 	m.tables[table.id] = table
 	m.codes[code] = table
@@ -121,6 +125,25 @@ func (m *Manager) Get(id uint) (*Table, bool) {
 	defer m.mu.RUnlock()
 	table, ok := m.tables[id]
 	return table, ok
+}
+
+// List 返回当前所有牌桌的指针快照，大厅的「正在打」列表用它。
+//
+// 只有指针，不带状态：每张桌的阶段与人数要各自在牌桌的锁里读，
+// 在这里顺手拷一份会拿到互相矛盾的字段（这张桌在这一刻刚好开了局）。
+// 顺序按编号升序，列表不会因为 map 遍历顺序而每次刷新都换个排法。
+func (m *Manager) List() []*Table {
+	m.mu.RLock()
+	tables := make([]*Table, 0, len(m.tables))
+	for _, table := range m.tables {
+		tables = append(tables, table)
+	}
+	m.mu.RUnlock()
+
+	sort.Slice(tables, func(i, j int) bool {
+		return tables[i].id < tables[j].id
+	})
+	return tables
 }
 
 // ByCode 按六位房号取牌桌。

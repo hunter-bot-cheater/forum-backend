@@ -34,6 +34,11 @@
 
       <div class="dt__right">
         <span v-if="multiplier > 1" class="dt__mult">×{{ multiplier }}</span>
+        <!-- 全屏只在真支持的时候出现：iOS Safari 没有 requestFullscreen，
+             给它一个点了没反应的按钮等于骗人（竖屏遮罩里另有一条说明）。 -->
+        <button v-if="canFullscreen" class="dt__chatbtn" type="button" @click="toggleFullscreen">
+          {{ isFullscreen ? '退出全屏' : '全屏' }}
+        </button>
         <!-- 声音开关从这一版起放在顶栏：背景音乐默认是开的，
              没有开关的 BGM 就是「关不掉的声音」。 -->
         <button class="dt__chatbtn" type="button" @click="toggleSound">
@@ -51,6 +56,7 @@
     <main class="dt__arena" :class="{ 'is-quad': topSeat >= 0 }">
       <div class="dt__cell dt__cell--left">
         <DdzSeat
+          v-if="leftSeat >= 0"
           :player="seatAt(leftSeat)"
           :seat="leftSeat"
           :active="activeSeat === leftSeat"
@@ -174,9 +180,18 @@
         </template>
 
         <template v-else-if="phase === 'waiting'">
-          <button class="dt__btn dt__btn--primary" type="button" :disabled="myReady" @click="onReady">
-            {{ myReady ? '已准备' : '准备' }}
+          <!-- 准备按钮是切换：已经准备了再点就是取消。
+               原来它一直是「已准备」的灰按钮，点了没反应——想等人齐了再开
+               只能退出重进，而重进之后座位还是他的、准备状态也还在。 -->
+          <button
+            class="dt__btn"
+            :class="{ 'dt__btn--primary': !myReady }"
+            type="button"
+            @click="onReady"
+          >
+            {{ myReady ? '取消准备' : '准备' }}
           </button>
+          <button v-if="code" class="dt__btn" type="button" @click="inviteOpen = true">邀请</button>
           <button v-if="code" class="dt__btn" type="button" @click="copyInvite">复制邀请</button>
         </template>
 
@@ -202,7 +217,7 @@
             :disabled="!myTurn || selected.length === 0"
             @click="onPlay"
           >
-            出牌<template v-if="selected.length > 0">（{{ selected.length }}）</template>
+            出牌
           </button>
         </template>
 
@@ -220,6 +235,7 @@
              而「想说话」这个念头总是发生在看牌的时候，手不用往上跑。 -->
         <button
           v-if="me >= 0"
+          ref="chatFabEl"
           class="dt__chatfab"
           type="button"
           :aria-label="chatOpen ? '收起聊天' : '打开聊天'"
@@ -254,7 +270,7 @@
          回合制里没有语音，全靠这几句顶住「你怎么还不出」。
          表情与台球那边同一套：系统字库里的 emoji，不引图片素材。 -->
     <Transition name="dt-fade">
-      <div v-if="chatOpen" class="dt__chat">
+      <div v-if="chatOpen" ref="chatPanelEl" class="dt__chat">
         <div class="dt__chat-emojis">
           <button
             v-for="emoji in CHAT_EMOJIS"
@@ -357,6 +373,14 @@
         </div>
       </div>
     </Transition>
+
+    <!-- 邀请面板：等人时最需要它，所以在牌桌里就能拉人，不用退回大厅。 -->
+    <DdzInviteSheet
+      v-if="inviteOpen && code"
+      :table-id="Number(id)"
+      :code="code"
+      @close="inviteOpen = false"
+    />
   </div>
 </template>
 
@@ -375,13 +399,16 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import DdzCard from '@/components/ddz/DdzCard.vue'
 import DdzSeat from '@/components/ddz/DdzSeat.vue'
+import DdzInviteSheet from '@/components/ddz/DdzInviteSheet.vue'
 import { leaveDdzTable } from '@/api/ddz'
-import { bidChoices, handLayout, matchIndices, passedSeats, selectedCards } from '@/game/ddz/cards'
+import { bidChoices, handLayout, matchIndices, passedSeats, seatSlots, selectedCards } from '@/game/ddz/cards'
 import { CLOSE_DDZ_SPECTATOR_FULL, CLOSE_DDZ_TABLE_GONE, DdzSocket } from '@/game/ddz/socket'
 import { sfx } from '@/game/audio'
 import type { DdzCard as Card, DdzDownMessage, DdzPlayer, DdzView } from '@/game/ddz/types'
 import type { SocketState } from '@/utils/reconnecting-socket'
+import { usePoolStore } from '@/store/modules/pool'
 import { getToken } from '@/utils/auth'
+import { connectWS } from '@/utils/ws'
 
 const props = defineProps<{
   id: string
@@ -389,6 +416,8 @@ const props = defineProps<{
 
 const route = useRoute()
 const router = useRouter()
+// 全局推送（邀请、私聊、通知）挂在 pool store 的帧处理上，这一页只负责把连接建起来。
+const pool = usePoolStore()
 
 // 房号只在从大厅跳过来时才有（路由 query 里带）。
 // 直接打开 /ddz/table/12 的人看不到房号，但牌桌照样能玩。
@@ -443,6 +472,11 @@ const layout = computed(() => handLayout(hand.value.length, handWidth.value, com
 
 const chatOpen = ref(false)
 const chatText = ref('')
+// inviteOpen 是「邀请面板开着」。
+const inviteOpen = ref(false)
+// 面板与那个悬浮按钮的 DOM 引用：判断「点到外面了没有」要看它们。
+const chatPanelEl = ref<HTMLElement | null>(null)
+const chatFabEl = ref<HTMLElement | null>(null)
 
 // 经典语录。前三条是斗地主圈子里的梗（腾讯那几款里也有）：
 // 「17 张牌你能秒我」来自主播梗，「得得得得」是催人快点，
@@ -517,11 +551,12 @@ const bottomWidth = computed(() => {
   return bottomSlots.value > 3 ? 28 : 46
 })
 
-// 座位在屏幕上的位置：自己在下，下家在右，上家在左。
-// 四人的时候中间多一个对家，放在上方。
-const rightSeat = computed(() => (me.value >= 0 ? (me.value + 1) % seats.value : 0))
-const leftSeat = computed(() => (me.value >= 0 ? (me.value - 1 + seats.value) % seats.value : 1))
-const topSeat = computed(() => (seats.value >= 4 && me.value >= 0 ? (me.value + 2) % seats.value : -1))
+// 座位在屏幕上的位置：自己在下，下家在右，上家在左，四人的对家在上。
+// 具体落到哪个座位由 seatSlots 算——两人房里左右两侧会撞到同一个座位。
+const slots = computed(() => seatSlots(me.value, seats.value))
+const rightSeat = computed(() => slots.value.right)
+const leftSeat = computed(() => slots.value.left)
+const topSeat = computed(() => slots.value.top)
 
 const trick = computed(() => view.value?.trick)
 const bidding = computed(() => view.value?.bidding)
@@ -806,8 +841,16 @@ function showBubble(seat: number, text: string) {
 
 // ===== 操作 =====
 
+// onReady 是准备按钮：没准备就准备，已准备就取消。
+//
+// 服务端两个指令都是幂等的（重复准备、重复取消都不报错），所以这里不需要
+// 先等状态回来再放开按钮——按一下发一条，界面跟着服务端推来的状态走。
 function onReady() {
-  socket?.ready()
+  if (myReady.value) {
+    socket?.unready()
+  } else {
+    socket?.ready()
+  }
 }
 
 function onBid(score: number) {
@@ -844,7 +887,8 @@ function sendChat(text: string) {
   // 服务端只转给别人，不回显给发送方，自己这条要在本地落一次。
   showBubble(me.value, trimmed)
   chatText.value = ''
-  chatOpen.value = false
+  // 发完不关面板：一句话往往连着发两三句，每次重新点开太打断。
+  // 收起来交给「点面板外面」（见 closeChatOnOutside）与右下角那个按钮。
   sfx.chatOut()
 }
 
@@ -983,9 +1027,72 @@ function onPointerUp() {
   drag.active = false
 }
 
+// ===== 全屏 =====
+
+// canFullscreen 判断这台设备能不能真的全屏。
+//
+// iOS Safari 没有 Element.requestFullscreen（只有 video 元素有），
+// 所以 iPhone 上这个按钮注定点了没反应——与其给一个假的按钮，不如不渲染，
+// 在竖屏遮罩里教用户「分享 → 添加到主屏幕」那条唯一可行的路。
+const canFullscreen =
+  typeof document !== 'undefined' && typeof document.documentElement.requestFullscreen === 'function'
+
+const isFullscreen = ref(false)
+
+// onFullscreenChange 跟着浏览器的真实状态走：用户按 Esc 或系统手势退出时，
+// 按钮上的字也要跟着变回来。
+function onFullscreenChange() {
+  isFullscreen.value = document.fullscreenElement !== null
+}
+
+// toggleFullscreen 进出全屏。失败就忽略：非安全上下文、被 iframe 包着时会被拒，
+// 而页面本身不依赖全屏也能玩。
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen()
+    } else {
+      await document.documentElement.requestFullscreen()
+    }
+  } catch {
+    // 浏览器拒绝时不弹提示：点了没反应比弹一条「你的浏览器不支持」更不打扰。
+  }
+}
+
+// closeChatOnOutside 点到聊天面板与那个悬浮按钮之外时收起面板。
+//
+// 和台球那边同一套逻辑：点语录、点表情是「发一条」，面板要留着；
+// 想收起来要么再点一次那个按钮，要么点桌面空白处。
+function closeChatOnOutside(event: PointerEvent) {
+  if (!chatOpen.value) {
+    return
+  }
+  const target = event.target as Node | null
+  if (target && (chatPanelEl.value?.contains(target) || chatFabEl.value?.contains(target))) {
+    return
+  }
+  chatOpen.value = false
+}
+
 // ===== 生命周期 =====
 
 onMounted(() => {
+  const token = getToken()
+  if (!token) {
+    // 路由守卫已经拦过没登录的情况，走到这里说明 token 刚被清掉
+    // （比如另一个标签页退出了登录）。没有令牌去连牌桌只会一直转圈。
+    void router.replace('/login')
+    return
+  }
+
+  // 这一页不套全局布局，布局里那套「建连 + 注册帧处理」不会跑。
+  //
+  // 少了它，直接打开或刷新牌桌页就收不到任何全局推送：斗地主的邀请卡片、
+  // 台球的邀请、私聊与通知全都进不来（邀请只剩 20 秒一次的轮询兜着）。
+  // 两个调用都是幂等的：从大厅过来（连接已经在了）什么都不会发生。
+  pool.initWS()
+  connectWS(token)
+
   connect()
 
   ticker.value = setInterval(() => {
@@ -994,6 +1101,8 @@ onMounted(() => {
 
   // 手指可能在手牌区域外松开，所以抬起要挂到 window 上。
   window.addEventListener('pointerup', onPointerUp)
+  document.addEventListener('pointerdown', closeChatOnOutside, true)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
   window.addEventListener('pointercancel', onPointerUp)
 
   // 背景音乐：这一页放斗地主那首。真正出声要等第一次手势，
@@ -1099,6 +1208,8 @@ onBeforeUnmount(() => {
   }
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('pointercancel', onPointerUp)
+  document.removeEventListener('pointerdown', closeChatOnOutside, true)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
   // 音乐跟着页面走：不主动停的话，退回大厅那首还在响。
   // 先清掉「这一页的曲子」再 suspend，否则下次进牌桌 unlock 时会照旧接上。
   window.removeEventListener('pointerdown', onFirstGesture)
@@ -1123,6 +1234,10 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
+  /* 刘海与底部横条：viewport-fit=cover 之后页面会铺到它们下面，
+     这里把内边距补回来，顶栏的返回键与底部手牌才不会被挖孔/横条吃掉。 */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
   color: #f4f1e6;
   background:
     radial-gradient(ellipse at 50% 38%, #12684f 0%, #0b4634 42%, #062a20 78%, #041c16 100%);
@@ -1590,12 +1705,13 @@ onBeforeUnmount(() => {
   z-index: 5;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: min(320px, calc(100vw - 24px));
+  gap: 10px;
+  width: min(380px, calc(100vw - 20px));
   /* 横屏手机只有三百多像素高：面板必须有上限，否则表情 + 八条语录
-     直接顶到屏幕外（实测 top 会跑到 -31）。上限之外那部分交给语录区滚动。 */
-  max-height: min(360px, calc(100vh - 130px));
-  padding: 10px;
+     直接顶到屏幕外（实测 top 会跑到 -31）。上限之外那部分交给语录区滚动。
+     高度按 dvh 算：iOS Safari 的 100vh 包含地址栏，用它当上限会多出一截。 */
+  max-height: min(420px, calc(100dvh - 120px));
+  padding: 12px;
   border: 1px solid rgba(255, 214, 143, 0.25);
   border-radius: 12px;
   background: rgba(6, 32, 25, 0.96);
@@ -1613,13 +1729,13 @@ onBeforeUnmount(() => {
 }
 
 .dt__chat-emoji {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: 1px solid rgba(255, 214, 143, 0.16);
-  border-radius: 9px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.05);
-  font-size: 19px;
+  font-size: 23px;
   line-height: 1;
   cursor: pointer;
 }
@@ -1642,12 +1758,14 @@ onBeforeUnmount(() => {
 }
 
 .dt__chat-quickbtn {
-  padding: 4px 9px;
+  padding: 7px 12px;
   border: 1px solid rgba(255, 214, 143, 0.2);
-  border-radius: 999px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.05);
-  color: rgba(244, 241, 230, 0.82);
-  font-size: 13px;
+  color: rgba(244, 241, 230, 0.88);
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: left;
   cursor: pointer;
 }
 
@@ -1664,12 +1782,14 @@ onBeforeUnmount(() => {
 .dt__chat-input {
   flex: 1;
   min-width: 0;
-  padding: 8px 12px;
+  padding: 9px 14px;
   border: 1px solid rgba(255, 214, 143, 0.2);
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.28);
   color: #f4f1e6;
-  font-size: 14px;
+  /* 16px 是 iOS 的分水岭：小于它，聚焦输入框会被自动放大整页，
+     键盘一收页面还停在放大状态，手牌就露不全了。 */
+  font-size: 16px;
   outline: none;
 }
 

@@ -117,7 +117,10 @@ type player struct {
 // 所有字段都在 mu 保护下读写。定时器回调也先取锁再动状态，所以这里不需要
 // actor 协程；用「回合代号」turnGen 让换了回合之后才到点的旧回调直接作废。
 type Table struct {
-	id       uint
+	id uint
+	// code 是六位房号，建桌时由 Manager 分配，之后不再改。
+	// 它不加锁：写发生在牌桌被登记进 Manager 之前，此后只读。
+	code     string
 	capacity int
 	opts     Options
 	// rng 只在锁里用，所以不担心并发。种子固定则整桌可复盘。
@@ -185,6 +188,16 @@ func (t *Table) ID() uint { return t.id }
 
 // Capacity 返回房间能坐几个真人。
 func (t *Table) Capacity() int { return t.capacity }
+
+// Code 返回六位房号。房号建桌时就定死了，见 Table.code 的说明。
+func (t *Table) Code() string { return t.code }
+
+// Watchers 返回当前观战连接数，大厅列表用它显示「N 人围观」。
+func (t *Table) Watchers() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.watchers)
+}
 
 // Join 让一位玩家坐下，返回座位号。
 //
@@ -325,6 +338,35 @@ func (t *Table) Ready(seat Seat) error {
 	if err := t.maybeStartLocked(); err != nil {
 		return err
 	}
+	t.broadcastLocked()
+	return nil
+}
+
+// Unready 取消准备。
+//
+// 点了准备才发现少一个人、或者想换桌子，总得能退回来：没有这条路，
+// 玩家只能关掉页面重进，而重进之后座位还是他的、准备状态却已经生效。
+//
+// 本来就没准备时直接返回 nil 而不是报错：前端按钮是同一个位置切换的，
+// 双击、或者两台设备同时点一下，第二次调用不该弹一条红条。
+func (t *Table) Unready(seat Seat) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.closed {
+		return ErrTableClosed
+	}
+	if !t.seatedLocked(seat) {
+		return ErrNotSeated
+	}
+	if t.phase != PhaseWaiting {
+		return ErrNotWaiting
+	}
+	if !t.players[seat].ready {
+		return nil
+	}
+
+	t.players[seat].ready = false
 	t.broadcastLocked()
 	return nil
 }
