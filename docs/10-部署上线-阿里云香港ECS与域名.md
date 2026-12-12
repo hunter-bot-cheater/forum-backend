@@ -540,14 +540,16 @@ docker compose build pool-sim
 
 装 numpy、numba、pooltool 都是现成的 manylinux wheel，不需要 gcc，2 核 2G 上大约两三分钟。之后只有 `pool-sim/` 目录有改动时才需要重建，日常发版碰不到它。它的运行与排错见 13.6。
 
-构建前先建好放用户头像的目录，并把属主改成容器里跑服务的那个用户：
+构建前先建好放用户文件的目录，并把属主改成容器里跑服务的那个用户：
 
 ```bash
-mkdir -p uploads
-sudo chown -R 10001:10001 uploads
+mkdir -p uploads storage
+sudo chown -R 10001:10001 uploads storage
 ```
 
 `10001` 是 `Dockerfile` 里 `adduser -D -u 10001 forum` 给容器用户定的 uid。api 进程以非 root 运行，目录要是留在 `root:root` 的 755 上，它创建 `avatars/2026/11/` 这一步就会 `permission denied`，上传接口直接 500。
+
+两个目录分工不同：`uploads/` 是头像，Nginx 整目录公开；`storage/` 是资料板块的课件与试卷，只能经 `/api/resources/:id/file` 鉴权后发出。两者都是 api 可写、web 只读，少给 `storage/` 做一次 `chown` 的表现是「头像能传、资料传不上去」，日志里是一行 `resource: create temp: permission denied`。
 
 这个坑只在 Linux 服务器上出现：本机 Docker Desktop（Windows / macOS）的 bind mount 不校验 POSIX 权限，本地传得好好的，一上服务器就不行。少了 `chown`，第 12 节「头像能上传」那条会红，排查时还得进容器 `ls -l` 才看得出来。
 
@@ -1526,7 +1528,7 @@ ls
 - **`.build` 和 git 不是一回事**。换一台电脑、删掉 `.build`、或者 `git pull` 之后都要重新打包。`BUILD_INFO` 里的 commit 与 dirty 就是用来核对这个的。
 - **镜像标签一直是 `local`**。`local` 是 `${IMAGE_TAG:-local}` 的兜底值，不是自动生成的。三种原因：`.env` 里没有 `IMAGE_TAG=` 这一行（用 `sed s///` 改不存在的行会静默失败）、改了 `.env` 却没有重新 `build`（标签是构建时定下的名字，不会追溯改名）、`.build/IMAGE_TAG` 没跟包一起上来（旧包或解错了位置）。查当前解析结果：`docker compose config | grep 'image:'`，两处 `forum-api:` + 一处 `forum-web:` 的那个值就是下次 `build` 会打的标签。
 - **服务器上不能临时走源码编译**。只要 `COMPOSE_FILE` 带着第三份文件，context 就指向 `.build`，没传产物会报 `no such file or directory`。真想临时走源码编译，把第三份从 `COMPOSE_FILE` 里去掉再 `docker compose build`。
-- **uploads 目录权限照旧**。8.2 那条 `chown -R 10001:10001 uploads` 与编译方式无关，仍然要做。
+- **uploads 与 storage 目录权限照旧**。8.2 那条 `chown -R 10001:10001 uploads storage` 与编译方式无关，仍然要做。
 - **`pool-sim` 不在这套产物里，也不跟 `IMAGE_TAG` 走**。它要单独 `build pool-sim`，源码也得留在服务器上。更要紧的是回退：改 `.env` 里的 `IMAGE_TAG` 能把 api 与 web 带回旧版，**带不回旧的物理服务**——它没有版本标签，永远是「最后一次构建出来的那个」。真改过 `pool-sim` 又想回退，只能 `git checkout <旧提交> -- pool-sim/ && docker compose build pool-sim && docker compose up -d --no-deps pool-sim`。
 - **本机 Go 版本不能低于 go.mod 要求**。`go.mod` 写的是 `go 1.26`，本机 1.27 可以，1.25 会直接报错。
 
@@ -1743,6 +1745,10 @@ vi .env                 # 填密码，NGINX_CONF 先写 nginx.http.conf
 vi config/config.yaml   # 改 ws.allowed_origins 与 admin.user_ids
 chmod 600 .env
 chown 10001:10001 config/config.yaml && chmod 640 config/config.yaml   # 容器内以 uid 10001 读它
+
+# 4.1 建运行时目录：头像（uploads）与资料（storage），属主要对上容器 uid，见 8.2
+mkdir -p uploads storage
+chown -R 10001:10001 uploads storage
 
 # 5. 构建与启动
 #    按 13.5 走：先在【本机】执行 bash scripts/pack-linux.sh --tar

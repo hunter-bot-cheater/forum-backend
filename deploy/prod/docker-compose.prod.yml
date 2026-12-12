@@ -32,6 +32,10 @@ services:
       # 重建镜像会让容器内的文件一起消失，而头像是用户数据。
       # 另外 web 容器要读同一份，所以两边都指向宿主机 ./uploads。
       - ./uploads:/app/uploads
+      # 资料板块的文件。单独一个目录，不和 uploads/ 混：
+      # 那个目录被 Nginx 整目录公开，而资料必须经鉴权接口才发。
+      # 落盘权限是目录 0755、文件 0644，Nginx 以另一个用户读也没问题。
+      - ./storage:/app/storage
     # 日志写进容器的 json 文件，不限制的话几个月就能把 40G 系统盘写满。
     logging:
       driver: json-file
@@ -76,6 +80,11 @@ services:
       # 用户上传的图片，只读。Nginx 直接从这里吐文件，
       # 配合 Cache-Control: immutable 强缓存一年，回访用户不再请求图片。
       - ./uploads:/var/www/uploads:ro
+      # 资料文件同样只读挂给 Nginx。后端返回 X-Accel-Redirect: /_files/... 之后，
+      # 由 Nginx 从这个目录发字节，30 MB 的文件不经过 Go 进程，
+      # 也不占后端的连接与内存。locations.conf 里的 /_files/ 是 internal，
+      # 公网直接请求这个地址只会拿到 404。
+      - ./storage:/var/www/storage:ro
     logging:
       driver: json-file
       options:

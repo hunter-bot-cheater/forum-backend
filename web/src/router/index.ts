@@ -59,6 +59,33 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '热榜', public: true },
       },
       {
+        // 资料板块列表。公开：资料给所有人看，游客也能下载。
+        path: 'resources',
+        name: 'ResourceBoards',
+        component: () => import('@/views/resource/index.vue'),
+        meta: { title: '资料', public: true },
+      },
+      {
+        // 板块详情（板块里的资料列表 + 上传入口）。
+        // 段数与 /resources/item/:id 相同，靠静态段 item 优先匹配区分：
+        // /resources/12 是板块，/resources/item/5 是某一条资料。
+        path: 'resources/:id',
+        name: 'ResourceBoard',
+        component: () => import('@/views/resource/board.vue'),
+        meta: { title: '资料板块', public: true },
+        props: true,
+      },
+      {
+        // 单条资料：预览与下载。
+        // 用 item 这个静态段而不是再套一层数字：一条资料的 id 和板块 id 是两套自增，
+        // 只靠 id 分不清 /resources/3 指的是板块 3 还是资料 3。
+        path: 'resources/item/:id',
+        name: 'ResourceItem',
+        component: () => import('@/views/resource/item.vue'),
+        meta: { title: '资料详情', public: true },
+        props: true,
+      },
+      {
         path: 'notifications',
         name: 'Notifications',
         component: () => import('@/views/notification/index.vue'),

@@ -28,6 +28,23 @@ type Config struct {
 	LLM       LLMConfig       `mapstructure:"llm"`
 	Upload    UploadConfig    `mapstructure:"upload"`
 	Pool      PoolConfig      `mapstructure:"pool"`
+	Resource  ResourceConfig  `mapstructure:"resource"`
+}
+
+// ResourceConfig 是资料板块的文件落盘参数，含义见 internal/resource。
+//
+// 与 UploadConfig 分开而不是复用：头像必须重编码成 256 px 小图，
+// 资料必须原样保存一个字节都不能动，两者的上限与目录都不该混在一起。
+type ResourceConfig struct {
+	// Dir 是资料根目录。生产的容器里指向数据卷，重建镜像不会把课件带走。
+	Dir string `mapstructure:"dir"`
+	// MaxBytes 是单个文件上限（字节），默认 30 MB。
+	MaxBytes int64 `mapstructure:"max_bytes"`
+	// UserQuotaBytes 是每个用户的总占用上限（字节），默认 300 MB。
+	UserQuotaBytes int64 `mapstructure:"user_quota_bytes"`
+	// AccelPrefix 非空时下载交给 Nginx 发字节，Go 只回一个 X-Accel-Redirect 头。
+	// 留空表示由 Go 自己发文件，本机开发够用，但会占住一个后端连接直到传完。
+	AccelPrefix string `mapstructure:"accel_prefix"`
 }
 
 // PoolConfig 是 2D 台球对战的外部依赖配置。
@@ -69,12 +86,21 @@ type UploadConfig struct {
 // 需要权限的接口就那几个，把用户 id 列在配置里最直接，改了重启即可生效。
 // 代价是「谁算管理员」只能改文件，不能在线授予，这对当前规模是合理的。
 type AdminConfig struct {
-	// UserIDs 是允许调用管理接口的用户 id。
+	// UserIDs 是允许调用管理接口的用户 id，部署者留的后门。
 	//
-	// 留空表示没有人可以调用，这是刻意的安全默认：
-	// 忘记配置时接口是关闭的，而不是对全部登录用户开放。
-	// 反过来的话，一次配置遗漏就等于把创建活动的权限交给了任何注册用户。
+	// 留空表示「配置里没列人」，这时管理员只能来自下面那个口令注册；
+	// 两处都空表示没有任何管理员，管理接口对所有人 403——这是刻意的安全默认：
+	// 忘了配置时接口是关闭的，而不是对全部登录用户开放。
 	UserIDs []uint `mapstructure:"user_ids"`
+
+	// RegisterToken 非空时，注册页可以选「管理员」并凭这串口令注册。
+	//
+	// 它替代「把 id 手工填进配置」的流程：新管理员不必等站长改配置重启，
+	// 站长只要私下把口令给他。代价是口令一旦泄露，任何人都能把自己变成管理员，
+	// 所以它必须是一串足够长的随机字符，且只能通过 SSH / 私聊传递。
+	//
+	// 留空 = 关闭这条通道，注册页只建普通账号（默认）。
+	RegisterToken string `mapstructure:"register_token"`
 }
 
 type ServerConfig struct {
@@ -198,6 +224,10 @@ type LogFileConfig struct {
 // HMAC-SHA256 的密钥强度下限：256 bit 对应 32 个字符，短于这个长度可被暴力猜解。
 const minJWTSecretLength = 32
 
+// 管理员注册口令的下限。16 个字符的随机串在限流（每 IP 每秒 0.25 次）下
+// 实际上不可能被撞出来；再短就是在赌没人会试。
+const minAdminTokenLength = 16
+
 // 这几个值出现在 config.example.yaml 和旧版文档里，等于公开。
 // 有人直接复制模板上线时，靠这张表在启动期拦住。
 var weakJWTSecrets = map[string]bool{
@@ -229,6 +259,8 @@ func Load() (*Config, error) {
 	// 管理员白名单默认是空列表：不写就是「没人能调管理接口」。
 	// 同样必须显式注册默认值，否则 yaml 里没写这一项时 Unmarshal 会跳过整个键。
 	v.SetDefault("admin.user_ids", []uint{})
+	// 管理员口令注册默认关闭。打开需要在 config.yaml 里显式写一串随机字符。
+	v.SetDefault("admin.register_token", "")
 	// 慢查询阈值 200ms：低于它的 SQL 在开发机上看不出慢，抓到的都是真该改的。
 	v.SetDefault("mysql.slow_query_ms", 200)
 	// 日志默认按 JSON 打控制台。本机想看人话就在 config.yaml 里把 format 改成 text。
@@ -271,6 +303,16 @@ func Load() (*Config, error) {
 	v.SetDefault("pool.sim_url", "http://127.0.0.1:8000")
 	v.SetDefault("pool.turn_timeout_seconds", 40)
 
+	// 资料板块默认落在进程工作目录下的 storage/。
+	// 刻意不放在 uploads/：那个目录被 Nginx 整目录公开，资料放进去等于绕过鉴权，
+	// 任何人拿到地址就能下载。这里的文件只能经 /api/resources/:id/file 鉴权后发出。
+	v.SetDefault("resource.dir", "storage")
+	v.SetDefault("resource.max_bytes", 30<<20)
+	v.SetDefault("resource.user_quota_bytes", 300<<20)
+	// 默认空：本机开发由 Go 直接发文件，不依赖 Nginx。
+	// 生产配置里写 /_files，配合 locations.conf 的 internal alias。
+	v.SetDefault("resource.accel_prefix", "")
+
 	// 1200 万像素对应 4000×3000，手机原图的常见尺寸。
 	// 挡住的是「几百 KB 的 PNG 解出几亿像素」这类解压炸弹。
 	v.SetDefault("upload.max_pixels", 12_000_000)
@@ -308,6 +350,13 @@ func Load() (*Config, error) {
 	// 用弱密钥签发 token 等于没有鉴权，谁都能伪造任意用户身份。
 	if len(cfg.JWT.Secret) < minJWTSecretLength || weakJWTSecrets[cfg.JWT.Secret] {
 		return nil, fmt.Errorf("config: jwt.secret must be at least %d random characters and not a published placeholder", minJWTSecretLength)
+	}
+
+	// 管理员注册口令等于「管理员的注册密码」，太短就是可以被逐位试出来的。
+	// 这里直接拒绝启动而不是打一条 warn：带着一个六个字符的管理员口令上线，
+	// 等于把管理后台挂在公网上等扫描器发现。
+	if token := cfg.Admin.RegisterToken; token != "" && len(token) < minAdminTokenLength {
+		return nil, fmt.Errorf("config: admin.register_token must be at least %d characters (leave it empty to disable)", minAdminTokenLength)
 	}
 	return cfg, nil
 }

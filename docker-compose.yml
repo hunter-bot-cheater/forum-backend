@@ -101,6 +101,9 @@ services:
     volumes:
       # 用户上传的头像。挂出来才不会在 `make rebuild` 之后全部消失。
       - ./uploads:/app/uploads
+      # 资料板块的文件（课件、试卷）。和头像分目录是因为 uploads/ 被 Nginx
+      # 整目录公开，而资料必须经 /api/resources/:id/file 鉴权后才发。
+      - ./storage:/app/storage
 
   # 台球物理服务。只有它算物理，对局状态与规则在 api 里。
   # 无状态：每次请求都从给定球位重算，重启不影响进行中的对局。
@@ -152,6 +155,10 @@ services:
       - api
     ports:
       - "8088:80"
+    volumes:
+      # 资料文件只读挂给 Nginx：X-Accel-Redirect 指向 /_files/，
+      # 这段是 internal，外部直接请求拿不到，只能由后端鉴权后放行。
+      - ./storage:/var/www/storage:ro
 
 volumes:
   mysql-data:

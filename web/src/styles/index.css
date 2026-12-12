@@ -27,6 +27,16 @@
   --fs-line: #e5e6eb;
   --fs-line-soft: #f2f3f5;
 
+  /* 文件类型标签的三档底色：文档（红）/ 图片（绿）/ 压缩包（黄）。
+     资料板块页的列表行与资料列表页的搜索结果共用这一组，两处必须同色——
+     同一个 .pdf 在两页显示成两种红，比不分色更让人困惑。 */
+  --fs-ext-doc: #c0392b;
+  --fs-ext-doc-bg: #fdeceb;
+  --fs-ext-image: #1d7a4c;
+  --fs-ext-image-bg: #e8f6ee;
+  --fs-ext-zip: #8a6d1d;
+  --fs-ext-zip-bg: #fbf3dd;
+
   /* 点赞与热度用的是同一支暖红：榜单名次、心形、未读点都取它。
      页面上只剩「主色蓝」和「热度红」两个有色相的颜色，再多一种就会花。 */
   --fs-like: #f5552d;
@@ -172,6 +182,33 @@ a {
   width: 100%;
   max-width: var(--fs-content-max);
   margin: 0 auto;
+}
+
+/* 顶栏那几个标签页（文章 / 资料 / 热榜 / 通知）共用的页面头。
+   标题在不在卡片里、右边有没有搜索框或按钮，都不该改变它落在哪儿：
+   标题的位置、字号、与下方内容的间距全部由这里给定，页面里不要再各写一份。
+   各写一份的下场是每页差几像素，切一次标签左上角的字就轻轻挪一下。 */
+.fs-page-head {
+  display: flex;
+  /* 一律顶对齐而不是基线对齐：右边放 32px 的按钮、搜索框或什么都不放时，
+     基线对齐算出来的行高各不相同，标题的纵坐标也就跟着变。 */
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  /* 与卡片内缩 2px 对齐：卡片有圆角，标题贴着 0 会显得往外顶。 */
+  padding: 0 2px;
+}
+
+.fs-page-title {
+  flex: none;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  /* 32px 与 Element Plus 的默认控件同高。标题行高度因此恒定，
+     换页时下面的内容不会因为标题行变高变矮而上下错开。 */
+  line-height: 32px;
+  color: var(--fs-text-1);
 }
 
 /* 白底卡片。页面里需要「一块内容」时套这个类，不要各自写背景与圆角。 */

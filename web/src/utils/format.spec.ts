@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest'
-import { formatCount, formatRelativeTime, initials } from '@/utils/format'
+import { formatBytes, formatCount, formatRelativeTime, initials } from '@/utils/format'
 
 // 这三个函数是纯计算，没有网络与状态依赖，适合作为前端测试的基准线：
 // 它们被列表、详情、通知、私信多处复用，改错一处全站都错，而且错得不明显。
@@ -75,5 +75,30 @@ describe('formatRelativeTime', () => {
 
   it('非法时间返回空串', () => {
     expect(formatRelativeTime('not-a-date')).toBe('')
+  })
+})
+
+describe('formatBytes', () => {
+  it('一 KB 以内给字节', () => {
+    expect(formatBytes(0)).toBe('0 B')
+    expect(formatBytes(512)).toBe('512 B')
+  })
+
+  it('KB 档一位小数，两位数后取整', () => {
+    expect(formatBytes(1024)).toBe('1.0 KB')
+    expect(formatBytes(1536)).toBe('1.5 KB')
+    // 318 KB 这种量级不显示小数：一列数字要能对齐。
+    expect(formatBytes(325632)).toBe('318 KB')
+  })
+
+  it('MB 档一位小数，两位数后取整', () => {
+    expect(formatBytes(1.4 * 1024 * 1024)).toBe('1.4 MB')
+    expect(formatBytes(30 * 1024 * 1024)).toBe('30 MB')
+  })
+
+  it('负数与 NaN 兜底成 0 B', () => {
+    // 接口少给一个字段时不能渲染出「NaN MB」。
+    expect(formatBytes(-1)).toBe('0 B')
+    expect(formatBytes(Number.NaN)).toBe('0 B')
   })
 })

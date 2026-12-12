@@ -149,3 +149,24 @@ export function initials(name: string): string {
   // 直接取下标会截出半个字符，渲染成乱码方块。
   return Array.from(name)[0]
 }
+
+// formatBytes 把字节数压成「1.2 MB」这种给人看的写法。
+//
+// 资料列表里每行都要显示文件大小，而 31457280 这种数字要数位数才知道是多大。
+// 三档足够：一份课件是 KB 到 MB 量级，再往上是视频，本项目不收。
+// 一档以内保留一位小数（1.4 MB 比 1 MB 有信息量），两位数之后取整——
+// 「12.7 MB」的小数位没人看，反而让一列数字宽度不齐。
+export function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) {
+    return '0 B'
+  }
+  if (n < 1024) {
+    return String(Math.round(n)) + ' B'
+  }
+  const kb = n / 1024
+  if (kb < 1024) {
+    return (kb < 10 ? kb.toFixed(1) : String(Math.round(kb))) + ' KB'
+  }
+  const mb = kb / 1024
+  return (mb < 10 ? mb.toFixed(1) : String(Math.round(mb))) + ' MB'
+}
