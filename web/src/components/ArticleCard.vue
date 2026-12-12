@@ -144,9 +144,10 @@ function goDetail() {
    所以这里不用 el-card 自带的 hover 阴影（shadow="never"），
    整卡的浮起统一由这一条控制。
 
-   html:not(.is-scrolling) 是「滚动时不亮」的开关，理由见 utils/scrollHover.ts：
-   浏览器滚动时不重算 hover，不加这个前缀的话，滚过去之后亮着的还是上一张卡。 */
-html:not(.is-scrolling) .ac:hover :deep(.el-card) {
+   两条并列：平常走原生 :hover；滚动中浏览器不重算 hover，改由
+   scrollHover.ts 每帧判光标位置挂 is-hover，浮起实时跟手。 */
+html:not(.is-scrolling) .ac:hover :deep(.el-card),
+.ac.is-hover :deep(.el-card) {
   box-shadow: 0 0 12px rgba(0, 0, 0, 0.12);
 }
 
@@ -192,7 +193,8 @@ html:not(.is-scrolling) .ac:hover :deep(.el-card) {
   color: inherit;
 }
 
-html:not(.is-scrolling) .ac:hover .ac__title {
+html:not(.is-scrolling) .ac:hover .ac__title,
+.ac.is-hover .ac__title {
   color: var(--fs-primary);
 }
 

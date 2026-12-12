@@ -396,8 +396,9 @@ function onPage(next: number) {
   border-bottom: none;
 }
 
-/* 滚动时不亮：浏览器滚动期间不重算 hover，高亮会停在滚过去的那一行上。 */
-html:not(.is-scrolling) .nt__item:hover {
+/* 滚动中由 scrollHover.ts 挂 is-hover 接管，见 utils/scrollHover.ts。 */
+html:not(.is-scrolling) .nt__item:hover,
+.nt__item.is-hover {
   background: var(--fs-surface-hover);
 }
 
@@ -412,7 +413,8 @@ html:not(.is-scrolling) .nt__item:hover {
    后者按顺序被这条未读底色盖掉，鼠标移上去完全没有变化，
    看起来就跟不可点一样。这里换成深一档的浅蓝，
    让「可点」这件事在未读行上同样成立，又不会深成选中态。 */
-html:not(.is-scrolling) .nt__item.is-unread:hover {
+html:not(.is-scrolling) .nt__item.is-unread:hover,
+.nt__item.is-unread.is-hover {
   background: var(--fs-primary-weak);
 }
 

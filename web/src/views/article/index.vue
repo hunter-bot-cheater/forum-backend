@@ -371,8 +371,9 @@ function goWrite() {
   transition: background-color 0.15s;
 }
 
-/* 滚动时不亮：浏览器滚动期间不重算 hover，高亮会停在滚过去的那一行上。 */
-html:not(.is-scrolling) .rail-row:hover {
+/* 滚动中由 scrollHover.ts 挂 is-hover 接管，见 utils/scrollHover.ts。 */
+html:not(.is-scrolling) .rail-row:hover,
+.rail-row.is-hover {
   background: var(--fs-surface-hover);
 }
 

@@ -1001,8 +1001,9 @@ function goTag(name: string) {
   transition: border-color 0.15s, background-color 0.15s;
 }
 
-/* 滚动时不亮：浏览器滚动期间不重算 hover，高亮会停在滚过去的那张卡上。 */
-html:not(.is-scrolling) .dt-board:hover {
+/* 滚动中由 scrollHover.ts 挂 is-hover 接管，见 utils/scrollHover.ts。 */
+html:not(.is-scrolling) .dt-board:hover,
+.dt-board.is-hover {
   border-color: var(--fs-primary);
   background: var(--fs-primary-faint);
 }

@@ -429,8 +429,9 @@ onMounted(() => {
   border-top: 1px solid var(--fs-line-soft);
 }
 
-/* 滚动时不亮：浏览器滚动期间不重算 hover，浮起会停在滚过去的那张卡上。 */
-html:not(.is-scrolling) .hit:hover {
+/* 滚动中由 scrollHover.ts 挂 is-hover 接管，见 utils/scrollHover.ts。 */
+html:not(.is-scrolling) .hit:hover,
+.hit.is-hover {
   background: var(--fs-surface-hover);
 }
 
@@ -482,7 +483,8 @@ html:not(.is-scrolling) .hit:hover {
   color: var(--fs-text-1);
 }
 
-html:not(.is-scrolling) .hit:hover .hit__title {
+html:not(.is-scrolling) .hit:hover .hit__title,
+.hit.is-hover .hit__title {
   color: var(--fs-primary);
 }
 
@@ -549,7 +551,8 @@ html:not(.is-scrolling) .hit:hover .hit__title {
   transition: box-shadow 0.15s, transform 0.15s;
 }
 
-html:not(.is-scrolling) .board-card:hover {
+html:not(.is-scrolling) .board-card:hover,
+.board-card.is-hover {
   box-shadow: var(--fs-shadow);
   transform: translateY(-1px);
 }
@@ -571,7 +574,8 @@ html:not(.is-scrolling) .board-card:hover {
   color: var(--fs-text-1);
 }
 
-html:not(.is-scrolling) .board-card:hover .board-card__name {
+html:not(.is-scrolling) .board-card:hover .board-card__name,
+.board-card.is-hover .board-card__name {
   color: var(--fs-primary);
 }
 
