@@ -10,6 +10,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
 import router from './router'
 import { prefetchRouteChunks } from './router/prefetch'
+import { installScrollHoverGuard } from './utils/scrollHover'
 import './styles/index.css'
 
 const app = createApp(App)
@@ -23,6 +24,10 @@ app.use(createPinia())
 app.use(router)
 app.use(ElementPlus)
 app.mount('#app')
+
+// 滚动期间压掉 hover 动效：浏览器滚动时不重算「光标下是哪个元素」，
+// 悬浮效果会停在滚动前的那张卡片上。见 utils/scrollHover.ts。
+installScrollHoverGuard()
 
 // 等首屏这条路由真正落定之后再预取其它页面的 chunk：
 // 提前跑会和当前页的请求抢带宽，首屏反而更慢。

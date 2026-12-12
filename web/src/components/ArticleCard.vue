@@ -4,7 +4,7 @@
        内层链接的点击区域就散了。改成 div + 点击跳转，
        标题仍然是一根真链接，中键新开、右键复制链接、Tab 聚焦都还能用。 -->
   <div class="ac" @click="goDetail">
-    <el-card shadow="hover" class="ac__card" :body-style="{ padding: '18px 20px' }">
+    <el-card shadow="never" class="ac__card" :body-style="{ padding: '18px 20px' }">
       <!-- 标题与标签同一行：标签是「这篇属于什么」的速览信息，
            放在标题右侧能让人扫列表时一眼看到分类，不用把视线移到卡片底部。
            标题先占位，标签排在它右边；窄屏放不下时整条标签换到下一行。 -->
@@ -141,8 +141,12 @@ function goDetail() {
 
 /* 鼠标落在上下的透明热区里时，命中的是 .ac 而不是里面的 el-card，
    Element 的 shadow="hover" 只认 el-card 自己的 :hover，阴影不会亮。
-   这里补一份同样的阴影，保证「亮起来的那张」就是「会被点开的那张」。 */
-.ac:hover :deep(.el-card) {
+   所以这里不用 el-card 自带的 hover 阴影（shadow="never"），
+   整卡的浮起统一由这一条控制。
+
+   html:not(.is-scrolling) 是「滚动时不亮」的开关，理由见 utils/scrollHover.ts：
+   浏览器滚动时不重算 hover，不加这个前缀的话，滚过去之后亮着的还是上一张卡。 */
+html:not(.is-scrolling) .ac:hover :deep(.el-card) {
   box-shadow: 0 0 12px rgba(0, 0, 0, 0.12);
 }
 
@@ -188,7 +192,7 @@ function goDetail() {
   color: inherit;
 }
 
-.ac:hover .ac__title {
+html:not(.is-scrolling) .ac:hover .ac__title {
   color: var(--fs-primary);
 }
 

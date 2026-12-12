@@ -429,7 +429,8 @@ onMounted(() => {
   border-top: 1px solid var(--fs-line-soft);
 }
 
-.hit:hover {
+/* 滚动时不亮：浏览器滚动期间不重算 hover，浮起会停在滚过去的那张卡上。 */
+html:not(.is-scrolling) .hit:hover {
   background: var(--fs-surface-hover);
 }
 
@@ -481,7 +482,7 @@ onMounted(() => {
   color: var(--fs-text-1);
 }
 
-.hit:hover .hit__title {
+html:not(.is-scrolling) .hit:hover .hit__title {
   color: var(--fs-primary);
 }
 
@@ -548,7 +549,7 @@ onMounted(() => {
   transition: box-shadow 0.15s, transform 0.15s;
 }
 
-.board-card:hover {
+html:not(.is-scrolling) .board-card:hover {
   box-shadow: var(--fs-shadow);
   transform: translateY(-1px);
 }
@@ -570,7 +571,7 @@ onMounted(() => {
   color: var(--fs-text-1);
 }
 
-.board-card:hover .board-card__name {
+html:not(.is-scrolling) .board-card:hover .board-card__name {
   color: var(--fs-primary);
 }
 

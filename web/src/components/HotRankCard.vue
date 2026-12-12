@@ -102,7 +102,8 @@ const more = computed(() => props.items.length > props.limit)
   transition: background-color 0.15s;
 }
 
-.hr__link:hover {
+/* 滚动时不亮：浏览器滚动期间不重算 hover，高亮会停在滚过去的那一行上。 */
+html:not(.is-scrolling) .hr__link:hover {
   background: var(--fs-surface-hover);
 }
 

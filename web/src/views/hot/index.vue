@@ -81,7 +81,8 @@ onMounted(() => {
   border-bottom: 1px solid var(--fs-line-soft);
 }
 
-.hot-row:hover {
+/* 滚动时不亮：浏览器滚动期间不重算 hover，高亮会停在滚过去的那一行上。 */
+html:not(.is-scrolling) .hot-row:hover {
   background: var(--fs-surface-hover);
 }
 
@@ -112,7 +113,7 @@ onMounted(() => {
   color: var(--fs-text-1);
 }
 
-.hot-row:hover .hot-row__title {
+html:not(.is-scrolling) .hot-row:hover .hot-row__title {
   color: var(--fs-primary);
 }
 
