@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -431,7 +432,7 @@ func (s *Store) ratingOf(tx *gorm.DB, userID uint) (*model.PoolRating, error) {
 	if err == nil {
 		return &rating, nil
 	}
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return &model.PoolRating{UserID: userID, Elo: 1000}, nil
 	}
 	return nil, fmt.Errorf("load pool rating: %w", err)

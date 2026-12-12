@@ -90,13 +90,13 @@ func lead(groups []group, s Situation) Decision {
 		return play([]Card{g.cards[0]})
 	}
 	// 2. 顺子、连对、飞机：一次走得多，先走掉。
-	if cards := findRun(groups, 1, 5, 0, true); cards != nil {
+	if cards := findRun(groups, 1, 5, 0); cards != nil {
 		return play(cards)
 	}
-	if cards := findRun(groups, 2, 3, 0, true); cards != nil {
+	if cards := findRun(groups, 2, 3, 0); cards != nil {
 		return play(cards)
 	}
-	if cards := findRun(groups, 3, 2, 0, true); cards != nil {
+	if cards := findRun(groups, 3, 2, 0); cards != nil {
 		return play(cards)
 	}
 	// 3. 对子与三张。三张不带翅膀：先把三条走出去，翅膀留给后面的对子。

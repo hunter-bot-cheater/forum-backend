@@ -176,7 +176,7 @@ func JudgeShot(state RuleState, shot *sim.Shot) Verdict {
 	case facts.pottedSet[sim.CueBallID]:
 		verdict.Foul, verdict.ReasonCode, verdict.Reason = true, FoulCuePocketed, "母球落袋"
 	case !contactLegal(state, facts.firstContact):
-		verdict.Foul, verdict.ReasonCode, verdict.Reason = true, FoulWrongBallFirst, wrongBallReason(state, facts.firstContact)
+		verdict.Foul, verdict.ReasonCode, verdict.Reason = true, FoulWrongBallFirst, wrongBallReason(facts.firstContact)
 	case facts.pottedBalls() == 0 && !facts.cushionAfterContact:
 		verdict.Foul, verdict.ReasonCode, verdict.Reason = true, FoulNoRailAfter, "碰球之后既没有球进袋也没有球碰库"
 	}
@@ -286,7 +286,8 @@ func contactLegal(state RuleState, ballID string) bool {
 }
 
 // wrongBallReason 给出「碰错球」的具体说法。两种情况的处置一样，但提示要分清。
-func wrongBallReason(state RuleState, ballID string) string {
+// 只看碰到的是不是 8 号球，与台面状态无关，所以不接 RuleState。
+func wrongBallReason(ballID string) string {
 	if ballID == sim.EightBallID {
 		return "本方球还没清完就打 8 号球"
 	}

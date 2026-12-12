@@ -66,6 +66,11 @@ linters:
 
     misspell:
       locale: US
+      # cancelled 是邀请事件名里的固定拼写（ddz_invite_cancelled /
+      # pool_invite_cancelled），前后端按这个字符串对齐，改成 canceled
+      # 就等于悄悄改了协议。只放行这一个词，别的拼写错误照旧报。
+      ignore-rules:
+        - cancelled
 
   exclusions:
     # std-error-handling 会放过 fmt.Fprintf / os.Remove 这类「忽略也无所谓」的调用，
@@ -87,6 +92,12 @@ linters:
       - path: api/swagger/
         linters:
           - ALL
+
+issues:
+  # 默认每种问题只报 3 条（max-same-issues: 3），于是「修完看着就干净了」，
+  # 下一轮又冒出十几条同类的。同类问题一次报全，一轮就能改完。
+  max-issues-per-linter: 0
+  max-same-issues: 0
 
 formatters:
   enable:

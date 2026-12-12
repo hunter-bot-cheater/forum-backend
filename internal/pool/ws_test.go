@@ -38,14 +38,27 @@ func newTestServer(t *testing.T, manager *Manager) (string, *jwt.Manager) {
 }
 
 // dialGame 连上对局 WebSocket。token 为空时不带 token，用于验鉴权分支。
-func dialGame(t *testing.T, baseURL, token string, matchID uint) (*websocket.Conn, *http.Response, error) {
+//
+// 第二个返回值是握手状态码（握手没发生时为 0），不是 *http.Response：
+// 用例只关心 401 这类状态，交出整个响应就得在每个调用点重复关 Body。
+func dialGame(t *testing.T, baseURL, token string, matchID uint) (*websocket.Conn, int, error) {
 	t.Helper()
 
 	url := "ws" + strings.TrimPrefix(baseURL, "http") + "/api/ws/game?match_id=" + strconv.FormatUint(uint64(matchID), 10)
 	if token != "" {
 		url += "&token=" + token
 	}
-	return websocket.DefaultDialer.Dial(url, nil)
+	conn, resp, err := websocket.DefaultDialer.Dial(url, nil)
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+		// 握手被拒时响应体是一句说明，测试不读它，关掉即可。
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		return nil, status, err
+	}
+	return conn, status, nil
 }
 
 // readMessage 读一条消息并解成信封结构。
@@ -120,13 +133,13 @@ func TestGameWSRequiresToken(t *testing.T) {
 	manager, matchID := startMatch(t, quietShot())
 	baseURL, _ := newTestServer(t, manager)
 
-	conn, resp, err := dialGame(t, baseURL, "", matchID)
+	conn, status, err := dialGame(t, baseURL, "", matchID)
 	if err == nil {
 		conn.Close()
 		t.Fatal("没带 token 不该连上")
 	}
-	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("状态码应当 401，实际 %+v", resp)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("状态码应当 401，实际 %d", status)
 	}
 }
 

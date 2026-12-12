@@ -42,15 +42,14 @@ func groupHand(hand []Card) []group {
 // per 是每个点数要几张：顺子 1、连对 2、飞机 3。永远从末值最小的那头开始试，
 // 所以拿到的就是能压过 high 的最小一段；返回 nil 表示这段凑不出来。
 //
-// avoidBombs 为真时跳过有四张以上的组：拆炸弹去凑顺子不划算，留着更值钱。
-func findRun(groups []group, per, length, high int, avoidBombs bool) []Card {
+// 四张以上的组一律不参与：拆炸弹去凑顺子不划算，留着更值钱。
+// 这个取舍没有「视情况」的余地，所以不做成参数——以前它是个恒为 true 的开关，
+// 读代码的人还得先确认每个调用点传了什么。
+func findRun(groups []group, per, length, high int) []Card {
 	// 先把「能提供 per 张的点数」建成索引，避免每次都线性翻一遍组。
 	usable := make(map[int]int, len(groups))
 	for i, g := range groups {
-		if len(g.cards) < per {
-			continue
-		}
-		if avoidBombs && len(g.cards) >= 4 {
+		if len(g.cards) < per || len(g.cards) >= 4 {
 			continue
 		}
 		usable[g.value] = i
@@ -172,11 +171,11 @@ func smallestBeat(groups []group, last Pattern) []Card {
 	case KindTripleWithPair:
 		return tripleWithWings(groups, last, true)
 	case KindStraight:
-		return findRun(groups, 1, last.Main, last.High, true)
+		return findRun(groups, 1, last.Main, last.High)
 	case KindConsecutivePairs:
-		return findRun(groups, 2, last.Main, last.High, true)
+		return findRun(groups, 2, last.Main, last.High)
 	case KindPlane:
-		return findRun(groups, 3, last.Main, last.High, true)
+		return findRun(groups, 3, last.Main, last.High)
 	case KindPlaneWithSingles:
 		return planeWithWings(groups, last, false)
 	case KindPlaneWithPairs:
@@ -211,7 +210,7 @@ func tripleWithWings(groups []group, last Pattern, pairs bool) []Card {
 
 // planeWithWings 拼飞机带单 / 飞机带对。主牌组数必须与 last 相同。
 func planeWithWings(groups []group, last Pattern, pairs bool) []Card {
-	core := findRun(groups, 3, last.Main, last.High, true)
+	core := findRun(groups, 3, last.Main, last.High)
 	if core == nil {
 		return nil
 	}

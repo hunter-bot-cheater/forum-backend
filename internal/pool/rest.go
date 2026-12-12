@@ -632,12 +632,9 @@ func (h *Handler) Replay(c *gin.Context) {
 		Shots:  make([]replayShotResp, 0, len(shots)),
 	}
 	for _, shot := range shots {
-		resp.Shots = append(resp.Shots, replayShotResp{
-			Seq:      shot.Seq,
-			Seat:     shot.Seat,
-			Duration: shot.Duration,
-			Frames:   shot.Frames,
-		})
+		// replayShotResp 与 ShotReplay 字段同名同序，转换即可；
+		// JSON tag 不参与类型转换，只在序列化时生效。
+		resp.Shots = append(resp.Shots, replayShotResp(shot))
 	}
 	response.OK(c, resp)
 }
@@ -766,9 +763,9 @@ func briefOf(briefs map[uint]user.Brief, userID uint) PlayerBrief {
 	return PlayerBrief{UserID: userID, Nickname: brief.DisplayName(), Avatar: brief.AvatarURL}
 }
 
-// toPlayerResp 把内部资料转成对外结构。
+// toPlayerResp 把内部资料转成对外结构。两边字段一致，转换即可。
 func toPlayerResp(brief PlayerBrief) playerResp {
-	return playerResp{UserID: brief.UserID, Nickname: brief.Nickname, Avatar: brief.Avatar}
+	return playerResp(brief)
 }
 
 // remainingSeconds 算一条邀请还剩多少秒，最小 0。

@@ -149,7 +149,8 @@ func (h *Handler) Online(c *gin.Context) {
 	items := make([]onlineResp, 0, len(candidates))
 	for _, id := range candidates {
 		brief := briefOf(briefs, id)
-		items = append(items, onlineResp{UserID: brief.UserID, Nickname: brief.Nickname, Avatar: brief.Avatar})
+		// 两个类型的字段名与顺序一致，直接转换；逐字段重抄一遍只会多一处漏改。
+		items = append(items, onlineResp(brief))
 	}
 	response.OK(c, items)
 }

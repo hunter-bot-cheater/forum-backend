@@ -133,7 +133,8 @@ const count = computed(() => {
   return props.player.count
 })
 
-const secs = computed(() => Math.max(0, Math.ceil(props.remainMs / 1000)))
+// 读秒的数字现在画在 DdzClock 里（圆圈中间），座位卡不再自己算秒数。
+// 之前这里有个 secs computed，环挪走之后就没人用了。
 
 // emojiOnly 判断这条聊天是不是「只发了一个表情」。
 // 表情也是文本，用同一套字号只有指甲盖大，放大成一张贴纸才看得见。

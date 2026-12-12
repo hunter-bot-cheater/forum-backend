@@ -546,7 +546,9 @@ func (m *Match) handle(cmd command) {
 	case cmdFillSeat:
 		cmd.reply <- m.handleFillSeat(cmd)
 	case cmdDisconnect:
-		cmd.reply <- m.handleDisconnect(cmd)
+		// 摘连接没有失败分支，回执固定是 nil：调用方等的是一个「已处理」信号。
+		m.handleDisconnect(cmd)
+		cmd.reply <- nil
 	case cmdBotShoot:
 		// 机器人没有连接，也就没人等回执；错误只进日志。
 		cmd.reply <- m.handleBotShoot()
@@ -1047,25 +1049,27 @@ func (m *Match) handleReady(cmd command) error {
 // 重连之后旧连接的回调才姗姗来迟时，若照样发一条 offline，
 // 双方会看到「对手掉线了」而对手其实正坐在对面——这一条会一直挂着，
 // 直到下一次有人进出房间才被覆盖。
-func (m *Match) handleDisconnect(cmd command) error {
+//
+// 没有失败分支可返回：连接不在、座位已换人这些情况都是「什么都不用做」，
+// 不是错误。调用方要的回执由命令循环补一个 nil。
+func (m *Match) handleDisconnect(cmd command) {
 	// 观战者走了跟对局无关：既不判负，也不用通知玩家。
 	// 观战名单里全是连接，靠 cmd.seat 分不出来是哪一位，只能按连接身份摘。
 	if cmd.seat == SeatSpectator {
 		m.removeSpectator(cmd.conn)
-		return nil
+		return
 	}
 
 	// 只摘掉还登记着的这条：玩家可能已经用新连接重连上来，
 	// 旧连接的退出回调晚到一步，不能把新连接一起清掉，也不该说成对手掉线。
 	if m.conns[cmd.seat] != cmd.conn {
-		return nil
+		return
 	}
 	m.conns[cmd.seat] = nil
 
 	if peer := m.conns[cmd.seat.Other()]; peer != nil {
 		peer.Send(m.wrap(MsgPeer, PeerData{Event: PeerOffline, Seat: cmd.seat}))
 	}
-	return nil
 }
 
 // handleTimeout 处理读秒到点：超时一次换人，连续两次判负。

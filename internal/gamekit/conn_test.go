@@ -47,7 +47,11 @@ func dialTestConnWith(t *testing.T, options ConnOptions, handle func(conn *Conn)
 	t.Cleanup(server.Close)
 
 	url := "ws" + strings.TrimPrefix(server.URL, "http")
-	client, _, err := websocket.DefaultDialer.Dial(url, nil)
+	client, resp, err := websocket.DefaultDialer.Dial(url, nil)
+	if resp != nil {
+		// 升级成功时 Body 是个空壳，但 dialer 仍然返回它，关掉才算干净。
+		_ = resp.Body.Close()
+	}
 	if err != nil {
 		t.Fatalf("握手失败：%v", err)
 	}

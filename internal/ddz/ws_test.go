@@ -58,7 +58,11 @@ type wsClient struct {
 }
 
 // dialDDZ 连上牌桌。token 为空或 tableID 为 0 时按原样拼 URL，用于验参数分支。
-func dialDDZ(t *testing.T, baseURL, token string, tableID uint) (*wsClient, *http.Response, error) {
+//
+// 第二个返回值是握手的状态码（握手没发生时为 0），不是 *http.Response：
+// 用例只关心 401/400 这类状态，把整个响应交出去就得在每个调用点重复关 Body。
+// 响应体在这里读完状态码就关掉，连接该复用还是该丢由 transport 决定。
+func dialDDZ(t *testing.T, baseURL, token string, tableID uint) (*wsClient, int, error) {
 	t.Helper()
 
 	url := "ws" + strings.TrimPrefix(baseURL, "http") + "/api/ws/ddz?table_id=" + strconv.FormatUint(uint64(tableID), 10)
@@ -66,12 +70,18 @@ func dialDDZ(t *testing.T, baseURL, token string, tableID uint) (*wsClient, *htt
 		url += "&token=" + token
 	}
 	conn, resp, err := websocket.DefaultDialer.Dial(url, nil)
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+		// 握手失败时的响应体是一段说明文字，测试里没人读，直接关。
+		_ = resp.Body.Close()
+	}
 	if err != nil {
-		return nil, resp, err
+		return nil, status, err
 	}
 	client := &wsClient{t: t, conn: conn}
 	t.Cleanup(func() { _ = conn.Close() })
-	return client, resp, nil
+	return client, status, nil
 }
 
 // mustDial 连上并断言握手成功。
@@ -214,21 +224,21 @@ func TestWSRejectsBadHandshake(t *testing.T) {
 	baseURL, jwtManager := newTestWSServer(t, manager)
 
 	// 没带 token。
-	_, resp, err := dialDDZ(t, baseURL, "", table.ID())
+	_, status, err := dialDDZ(t, baseURL, "", table.ID())
 	if err == nil {
 		t.Fatal("没带 token 不该连上")
 	}
-	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("应当是 401，实际 %+v", resp)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("应当是 401，实际 %d", status)
 	}
 
 	// token 是假的。
-	_, resp, err = dialDDZ(t, baseURL, "not-a-token", table.ID())
+	_, status, err = dialDDZ(t, baseURL, "not-a-token", table.ID())
 	if err == nil {
 		t.Fatal("假 token 不该连上")
 	}
-	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("应当是 401，实际 %+v", resp)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("应当是 401，实际 %d", status)
 	}
 
 	// 带了 token 但没有桌号。
@@ -236,12 +246,12 @@ func TestWSRejectsBadHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatalf("签发 token 失败：%v", err)
 	}
-	_, resp, dialErr := dialDDZ(t, baseURL, token, 0)
+	_, status, dialErr := dialDDZ(t, baseURL, token, 0)
 	if dialErr == nil {
 		t.Fatal("没有桌号不该连上")
 	}
-	if resp == nil || resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("应当是 400，实际 %+v", resp)
+	if status != http.StatusBadRequest {
+		t.Fatalf("应当是 400，实际 %d", status)
 	}
 }
 

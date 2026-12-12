@@ -167,7 +167,9 @@ func (c *Client) shootOnce(ctx context.Context, req Request) (*Shot, error) {
 
 	resp, err := c.http.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		// 用 %w 接上底层错误：调用方要能 errors.Is 到 context 取消与超时，
+		// 只留一句字符串会把「客户端取消了」和「对方没起来」混成同一种失败。
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	// 出错时才去读响应体，而且限长：pool-sim 的 500 会写明原因
 	// （球位重叠、球号不认识、参数越界），只记一个「status 500」排查时等于没有信息。
@@ -192,10 +194,10 @@ func (c *Client) shootOnce(ctx context.Context, req Request) (*Shot, error) {
 	if decodeErr != nil {
 		// 解不动响应说明两边协议不一致，属于部署问题：把它算成不可用，
 		// 让对局暂停并提示重试，比带着半个结果继续算规则安全。
-		return nil, fmt.Errorf("%w: decode response: %v", ErrUnavailable, decodeErr)
+		return nil, fmt.Errorf("%w: decode response: %w", ErrUnavailable, decodeErr)
 	}
 	if closeErr != nil {
-		return nil, fmt.Errorf("%w: close response: %v", ErrUnavailable, closeErr)
+		return nil, fmt.Errorf("%w: close response: %w", ErrUnavailable, closeErr)
 	}
 	return &shot, nil
 }
