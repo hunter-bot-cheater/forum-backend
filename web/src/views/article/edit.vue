@@ -1,5 +1,5 @@
 <template>
-  <div class="composer">
+  <div class="fs-container composer">
     <!-- 顶部一行只放「返回」和页面名：写作是单任务页面，
          不需要导航和侧栏，视线应该直接落到标题输入框上。 -->
     <div class="composer__head">
@@ -540,10 +540,11 @@ function leave() {
 
 <style scoped>
 /* 写作页比列表页窄：一行文字超过 40 个汉字后，眼睛回行容易串行。
-   1120px 的通用容器宽度是给双栏列表用的，这里单独收窄到 820。 */
+   收窄到 820（等于列表主列），并靠左而不是居中：
+   从详情页点「编辑」进来时，左边线与标题都不动，只有右侧空出来一块。 */
 .composer {
   max-width: 820px;
-  margin: 0 auto;
+  margin: 0;
 }
 
 .composer__head {

@@ -79,7 +79,8 @@
           </router-link>
 
           <div class="doc-row__acts">
-            <el-button text size="small" @click="preview(item)">预览</el-button>
+            <!-- 没有「预览」按钮：整行的标题本身就是进预览页的链接，
+                 再放一个作用完全相同的按钮，一行里就有两个入口指向同一处。 -->
             <a class="doc-row__dl" :href="resourceFileUrl(item.id, true)">下载</a>
             <el-button
               v-if="canDelete(item)"
@@ -298,10 +299,6 @@ function clearSearch() {
 function onPage(p: number) {
   page.value = p
   void loadList()
-}
-
-function preview(item: Resource) {
-  void router.push('/resources/item/' + String(item.id))
 }
 
 function goLogin() {
@@ -718,7 +715,7 @@ onMounted(async () => {
     padding: 12px 14px;
   }
 
-  /* 手机上「预览 / 下载 / 删除」三个按钮占不下，
+  /* 手机上「下载 / 删除」两个操作占不下，
      折到第二行并靠右，比缩成一行小到点不中要好。 */
   .doc-row__acts {
     width: 100%;

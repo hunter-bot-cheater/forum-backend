@@ -1,6 +1,11 @@
 <template>
-  <div class="dt-page">
-    <button class="dt-back" @click="goBack">← 返回</button>
+  <!-- 外面这层容器只为「和列表页共用同一个内容框」：
+       卡片本身 820（等于列表的主列），左边缘与列表、热榜的标题在同一条竖线上，
+       从列表点进文章时内容不会整体横移。
+       不居中而靠左：居中的话标题会往右跑 200 多像素，正是那种「页面跳了一下」的观感。 -->
+  <div class="fs-container">
+    <div class="dt-page">
+      <button class="dt-back" @click="goBack">← 返回</button>
 
     <div v-if="loading" v-loading="true" class="dt-loading" />
 
@@ -270,6 +275,7 @@
       :target-type="reportTarget.type"
       :target-id="reportTarget.id"
     />
+    </div>
   </div>
 </template>
 
@@ -737,14 +743,16 @@ function goTag(name: string) {
 
 <style scoped>
 /* 色板接到全局 token，白底块与文章卡片同圆角同阴影。
-   宽度 720 而不是列表页的 820：正文是长文，行太长眼睛要来回扫。 */
+   宽度取列表主列的 820（不是整栏 1120）：正文是长文，行太长眼睛要来回扫；
+   但也不能再窄回 720——那会和列表主列差出一百像素，点进文章时卡片左右各缩一截。
+   靠左而不是居中：居中时标题会往右移 150 像素，正是「页面跳了一下」的来源。 */
 .dt-page {
   --dt-primary: var(--fs-primary);
   --dt-text: var(--fs-text-1);
   --dt-text-weak: var(--fs-text-3);
   --dt-line: var(--fs-line);
-  max-width: 720px;
-  margin: 0 auto;
+  max-width: 820px;
+  margin: 0;
   /* 左右内边距是这个页面以前没有的：那时没有卡片，文字贴着栏宽，
      看起来只是「左对齐」；包成圆角卡片之后贴边就成了缺陷，
      标题和分割线会直接撞在圆角上。 */
