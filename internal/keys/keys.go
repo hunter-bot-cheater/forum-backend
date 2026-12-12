@@ -19,6 +19,13 @@ const LoginFailKeyPrefix = "auth:fail:v1:"           // 登录失败计数前缀
 const ArticleDupKeyPrefix = "article:dup:v1:"        // 重复文章拦截标记前缀
 const TagSuggestKeyPrefix = "article:tagsuggest:v1:" // 标签建议的按用户配额前缀
 
+// AnnouncementKey 是站内公告的缓存 key。
+//
+// 不带 id：整站只有一份公告（见 model.Announcement），所以它是个单值缓存，
+// 值里连「没有公告」这个状态一起存（{"view":null}），
+// 否则「还没发公告」的这段时间每次访问都要回一次库。
+const AnnouncementKey = "announcement:v1"
+
 // LikeSetKey 返回某篇文章点赞用户集合的 Redis key。
 func LikeSetKey(articleID uint) string {
 	return LikeSetKeyPrefix + strconv.FormatUint(uint64(articleID), 10)

@@ -17,12 +17,16 @@
            它们有未读数、需要常驻可见，但不像「文章/热榜」那样是浏览主线，
            平铺成四个导航项会让主次不分。 -->
       <nav class="hdr__nav">
+        <!-- data-label 是给 CSS 的「加粗占位」用的，见 .hdr__link::after。
+             没有它，选中项一加粗就变宽几像素，后面的链接被顶着横移，
+             切一次页顶栏就「动一下」。 -->
         <router-link
           v-for="item in navs"
           :key="item.path"
           :to="item.path"
           class="hdr__link"
           :class="{ 'is-active': isActive(item.path) }"
+          :data-label="item.label"
         >
           {{ item.label }}
         </router-link>
@@ -42,6 +46,14 @@
             <el-icon :size="20"><ChatDotRound /></el-icon>
           </el-badge>
         </router-link>
+
+        <!-- 公告常驻而不是只弹一次：新来的人看过弹窗，过两天想再看「怎么发文章、
+             有问题找谁」时，需要一个随时能点开的地方。有未读的新版本时右上角点一个点。 -->
+        <button class="hdr__icon hdr__icon--btn" title="公告" @click="openAnnouncement">
+          <el-badge is-dot :hidden="!announcement.hasUnseen">
+            <el-icon :size="20"><Promotion /></el-icon>
+          </el-badge>
+        </button>
 
         <router-link to="/notifications" class="hdr__icon" title="通知">
           <el-badge :value="notification.summary.total" :max="99" :hidden="notification.summary.total === 0">
@@ -87,6 +99,8 @@ import { useImStore } from '@/store/modules/im'
 import { useNotificationStore } from '@/store/modules/notification'
 import { avatarColor } from '@/utils/avatar'
 import { initials } from '@/utils/format'
+import { useAnnouncementStore } from '@/store/modules/announcement'
+import { Promotion } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -94,12 +108,17 @@ const router = useRouter()
 const userStore = useUserStore()
 const im = useImStore()
 const notification = useNotificationStore()
+const announcement = useAnnouncementStore()
 
-// 主导航四项。台球与斗地主放在最后而不是塞进右侧图标区：
+// 主导航五项。台球与斗地主放在最后而不是塞进右侧图标区：
 // 它们是两条独立的玩法主线（约人、开局、打完一局），
 // 和「私信/通知」那种「有未读才去看」的入口不是一类东西。
+//
+// 「资料」紧跟在「文章」后面：两者都是内容板块（文章是写出来的，资料是传上来的），
+// 放最后的话在 390px 手机上会被挤到需要横向滑动才能看见。
 const navs = [
   { path: '/articles', label: '文章' },
+  { path: '/resources', label: '资料' },
   { path: '/hot', label: '热榜' },
   { path: '/pool', label: '台球' },
   { path: '/ddz', label: '斗地主' },
@@ -186,6 +205,13 @@ function goWrite() {
   void router.push('/write')
 }
 
+// 点公告图标：数据还没拉过（比如首页渲染失败）时先补拉一次再开窗。
+// open() 内部已经处理了「没有公告」的情况——那种时候点了不会有反应，
+// 因为根本没有内容可看，弹一个空框只会让人以为坏了。
+function openAnnouncement() {
+  void announcement.open()
+}
+
 // 未登录时顶栏只有一个登录入口。带上当前地址，登录完回到原页面，
 // 而不是让每个游客登录后都从文章列表重新找起。
 function goLogin() {
@@ -268,8 +294,28 @@ async function logout() {
   font-size: 15px;
   /* 不许换行：390px 的手机上导航被挤窄时，中文链接会一字一行地竖起来。 */
   white-space: nowrap;
+  /* 也不许被压缩：允许 shrink 的话五个链接会一起变窄，
+     文字还在但内边距被压到底，点击热区几乎连成一片。 */
+  flex: none;
   color: var(--fs-text-2);
   transition: color 0.15s, background-color 0.15s;
+}
+
+/* 选中态要加粗，但中文加粗后字宽会变：
+   「文章」变成加粗时大约宽出 1px，紧跟着的「资料」就被往右顶一下，
+   切一次页顶栏就横向抖一下（用户说的「元素跳动」）。
+   这里放一条 0 高度的隐形加粗文本（display: block 却 height: 0），
+   宽度照常参与撑开，高度不占位——链接宽度恒等于「加粗版」的宽度，
+   选中与不选中都一样宽，后面几项就不会再被推动。
+   用 inline-grid 叠两层也行，但那样得给两个格子显式定位，改起来更绕。 */
+.hdr__link::after {
+  content: attr(data-label);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 600;
+  pointer-events: none;
 }
 
 .hdr__link:hover {
@@ -328,6 +374,15 @@ async function logout() {
 .hdr__icon:hover {
   background: var(--fs-surface-hover);
   color: var(--fs-text-1);
+}
+
+/* 公告入口用 button 而不是 router-link：它打开弹窗，不换页面。
+   button 默认带边框、背景色与内边距，这里全部抹掉，让它和两个链接图标长得一样。 */
+.hdr__icon--btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
 }
 
 /* el-badge 默认是 inline-block，自身带着一行行高和基线对齐，
@@ -403,7 +458,7 @@ async function logout() {
   }
 }
 
-/* 更窄的手机（390px 及以下）：三个导航、写文章、两个图标、头像一共六块，
+/* 更窄的手机（390px 及以下）：五个导航、写文章、两个图标、头像一共七块，
    默认间距加标题就超过一屏。压紧内边距与间距，让它们落在同一行里。 */
 @media (max-width: 480px) {
   .hdr__inner {
@@ -411,8 +466,22 @@ async function logout() {
     padding: 0 10px;
   }
 
+  /* 导航允许横向滑动。
+     五个链接 + 右侧动作区在 390px 上确实放不下，可选的路只有三条：
+     隐藏一两个入口（入口就没了）、缩字号（14px 已经偏小）、
+     或者让它横向滚。滚动是可逆的，前两条都会真的丢东西。
+     隐藏滚动条是因为顶栏里出现一条 3px 的滚动槽比「看起来少一项」更难看。 */
   .hdr__nav {
     gap: 0;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .hdr__nav::-webkit-scrollbar {
+    display: none;
   }
 
   .hdr__link {

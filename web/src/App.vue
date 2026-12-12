@@ -20,15 +20,30 @@
   <!-- 斗地主的邀请卡片同样是全局的：邀请到达时用户可能在任何页面，
        包括不套 Layout 的牌桌与回放页。 -->
   <DdzInviteToast />
+
+  <!-- 公告弹窗挂在根上：进来的人可能落在登录页、注册页（这两页不套 Layout），
+       而「先看清这里的规矩」正是注册之前该做的事。
+       拉取与「要不要弹」由下面的 onMounted 触发一次，之后只由顶栏图标手动打开。 -->
+  <AnnouncementDialog />
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import InviteRequest from '@/components/pool/InviteRequest.vue'
 import DdzInviteToast from '@/components/ddz/DdzInviteToast.vue'
+import AnnouncementDialog from '@/components/AnnouncementDialog.vue'
+import { useAnnouncementStore } from '@/store/modules/announcement'
 
 const route = useRoute()
+const announcement = useAnnouncementStore()
+
+// 进站拉一次公告。放在根组件而不是首页：
+// 直接打开 /login、/register、分享出来的文章链接都能看到，不必非要先走到列表页。
+// 只在整页加载时触发一次，站内跳转不会反复弹。
+onMounted(() => {
+  void announcement.maybeShow()
+})
 
 // routeKey 只在「同一条路由、不同参数」有意义的那几页给出值。
 // 其它页面返回 undefined，等同不加 key，保持原来的复用行为。

@@ -211,6 +211,59 @@
           一次改名会清掉受影响文章的详情缓存，页面可能要等一两秒。
         </p>
       </div>
+
+      <!-- ================= 站内公告 ================= -->
+      <div v-if="activePanel === 'announcement'" class="anc-panel">
+        <div v-loading="announcementForm.loading" class="fs-card anc-panel__card">
+          <p class="anc-panel__hint">
+            公告会以弹窗形式出现在每个访客进站时，看完可以点顶栏的喇叭图标再打开。
+            写清本站怎么用、遇到问题往哪反馈；改完点「保存并发布」才会生效。
+          </p>
+
+          <label class="anc-panel__label" for="anc-title">标题</label>
+          <el-input
+            id="anc-title"
+            v-model="announcementForm.title"
+            maxlength="60"
+            show-word-limit
+            placeholder="例如：本站使用说明与反馈方式"
+          />
+
+          <label class="anc-panel__label" for="anc-body">正文</label>
+          <el-input
+            id="anc-body"
+            v-model="announcementForm.content"
+            type="textarea"
+            :autosize="{ minRows: 12, maxRows: 24 }"
+            maxlength="8000"
+            show-word-limit
+            resize="none"
+            placeholder="换行会原样保留。可以分条写：怎么注册、怎么发文章、资料板块怎么用、有问题发邮件到 xxx@xx.com"
+          />
+
+          <div class="anc-panel__foot">
+            <span class="anc-panel__status">
+              <template v-if="announcementForm.updatedAt">
+                当前状态：{{ announcementForm.published ? '已发布' : '草稿（访客看不到）' }} ·
+                最后更新 {{ formatRelativeTime(announcementForm.updatedAt) }}
+              </template>
+              <template v-else>还没有保存过公告</template>
+            </span>
+            <div class="anc-panel__ops">
+              <el-button :loading="announcementForm.saving" @click="saveAnnouncementAction(false)">
+                存为草稿
+              </el-button>
+              <el-button
+                type="primary"
+                :loading="announcementForm.saving"
+                @click="saveAnnouncementAction(true)"
+              >
+                保存并发布
+              </el-button>
+            </div>
+          </div>
+        </div>
+      </div>
     </template>
   </div>
 </template>
@@ -231,6 +284,7 @@ import {
   type ReportStatus,
 } from '@/api/report'
 import { adminListTags, renameTag, type AdminTagItem } from '@/api/article'
+import { getAnnouncementDraft, saveAnnouncement } from '@/api/announcement'
 
 // 管理后台：举报处置 + 标签整理。
 // 权限只有一层——后端 /api/admin 那一组挂了 RequireAdmin，
@@ -246,11 +300,12 @@ const PAGE_SIZE = 10
 
 // 面板的 value 显式写成联合类型：让 v-model 那边的 ref<'reports' | 'tags'>
 // 能直接接住，不然数组字面量会把 value 推成 string，赋值时报类型不匹配。
-const PANELS: { value: 'reports' | 'tags'; label: string }[] = [
+const PANELS: { value: 'reports' | 'tags' | 'announcement'; label: string }[] = [
   { value: 'reports', label: '举报处理' },
   { value: 'tags', label: '标签管理' },
+  { value: 'announcement', label: '站内公告' },
 ]
-const activePanel = ref<'reports' | 'tags'>('reports')
+const activePanel = ref<'reports' | 'tags' | 'announcement'>('reports')
 
 const REPORT_STATUS_TABS: { value: ReportStatus; label: string }[] = [
   { value: 'pending', label: '待处理' },
@@ -470,6 +525,73 @@ async function banAuthor(item: ReportItem) {
 
 // ---------------- 标签 ----------------
 
+// ——站内公告——
+//
+// 只有管理员能写：它是全站唯一一段「以站方口吻说话」的内容，
+// 谁都能改就等于谁都能冒充站方发通知（后端 /api/admin/announcement 挂了 RequireAdmin）。
+const announcementForm = reactive({
+  title: '',
+  content: '',
+  // published 是「库里那份当前是不是已发布」，只用来显示状态，
+  // 保存时由按钮决定这次要发布还是存草稿。
+  published: false,
+  updatedAt: '',
+  loading: false,
+  loaded: false,
+  saving: false,
+})
+
+// 公告是懒加载的：多数管理员进来只处理举报，没必要每次都多一次请求。
+watch(activePanel, (panel) => {
+  if (panel === 'announcement' && !announcementForm.loaded && !announcementForm.loading) {
+    void loadAnnouncement()
+  }
+})
+
+async function loadAnnouncement() {
+  announcementForm.loading = true
+  try {
+    const data = await getAnnouncementDraft()
+    if (data) {
+      announcementForm.title = data.title
+      announcementForm.content = data.content
+      announcementForm.published = data.published
+      announcementForm.updatedAt = data.updated_at
+    }
+    // 拉到 null 表示「从来没保存过」：表单保持空白，让人从零写。
+    announcementForm.loaded = true
+  } catch {
+    // 拦截器已经提示过；保持 loaded=false，切走再切回来会重试。
+  } finally {
+    announcementForm.loading = false
+  }
+}
+
+// saveAnnouncement 一次保存同时决定是否发布。
+//
+// published 由按钮决定，不看表单里的旧状态：想「先存草稿」的人点草稿，
+// 想「现在就发」的人点发布，不需要先切换一个开关再点保存（两步容易点反）。
+async function saveAnnouncementAction(published: boolean) {
+  const title = announcementForm.title.trim()
+  const content = announcementForm.content.trim()
+  if (title === '' || content === '') {
+    ElMessage.warning('标题和正文都要填')
+    return
+  }
+  announcementForm.saving = true
+  try {
+    const saved = await saveAnnouncement({ title, content, published })
+    announcementForm.title = saved.title
+    announcementForm.content = saved.content
+    announcementForm.published = saved.published
+    announcementForm.updatedAt = saved.updated_at
+    announcementForm.loaded = true
+    ElMessage.success(published ? '已发布，访客进站会看到这一版' : '已存为草稿，访客看不到')
+  } finally {
+    announcementForm.saving = false
+  }
+}
+
 async function loadTags() {
   tags.loading = true
   try {
@@ -661,6 +783,73 @@ async function saveTag(item: AdminTagItem) {
   font-size: 12px;
   line-height: 1.7;
   color: var(--fs-text-3);
+}
+
+/* ---------------- 站内公告 ---------------- */
+
+/* 公告面板只有一块表单，不套列表：宽度收到 760px，
+   输入框一行太长时眼睛要来回扫，读起来反而累。 */
+.anc-panel {
+  max-width: 760px;
+}
+
+.anc-panel__card {
+  padding: 20px 22px;
+}
+
+.anc-panel__hint {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--fs-text-2);
+}
+
+/* 标签单独一行放在输入框上方：el-form-item 在只有两个字段时
+   会带出一圈多余的上下留白，这里用最朴素的 label + 输入框。 */
+.anc-panel__label {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fs-text-1);
+}
+
+.anc-panel__label + :deep(.el-textarea),
+.anc-panel__label + :deep(.el-input) {
+  margin-bottom: 18px;
+}
+
+.anc-panel__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.anc-panel__status {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fs-text-3);
+}
+
+.anc-panel__ops {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+/* 手机：状态与按钮换成两行，按钮拉满一行方便点。
+   一行放不下时默认会把状态文字压成两三个字一行，比换行更难看。 */
+@media (max-width: 560px) {
+  .anc-panel__foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .anc-panel__ops {
+    justify-content: flex-end;
+  }
 }
 
 /* ---------------- 举报行 ---------------- */

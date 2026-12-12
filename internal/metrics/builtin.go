@@ -77,6 +77,16 @@ var (
 		Name: "follow_stats_cache_events_total",
 		Help: "关注数缓存事件计数，event 取 hit/miss/degrade/invalidate",
 	}, []string{"event"})
+
+	// AnnouncementCacheEvents 是公告缓存的同类计数器。
+	//
+	// 公告是「每个访客每打开一次页面都要读」的东西，缓存命中率直接对应
+	// 数据库上的 SELECT 次数，所以值得单独一个指标：hit 掉下来就说明 TTL 太短
+	// 或者被反复失效（管理员连续保存会清掉它）。
+	AnnouncementCacheEvents = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "announcement_cache_events_total",
+		Help: "公告缓存事件计数，event 取 hit/miss/degrade/invalidate",
+	}, []string{"event"})
 )
 
 // init 注册全部内置指标。
@@ -93,5 +103,6 @@ func init() {
 		GormErrors,
 		ArticleCacheEvents,
 		FollowStatsCacheEvents,
+		AnnouncementCacheEvents,
 	)
 }
