@@ -41,6 +41,9 @@ type articleResp struct {
 	CreatedAt time.Time       `json:"created_at"`
 	// Tags 是这篇文章挂的标签名，发布与编辑之后前端直接拿它回显。
 	Tags []string `json:"tags"`
+	// Boards 是这篇文章引用的资料板块。发布与编辑之后前端拿它回显选择器，
+	// 详情页据此画「相关资料」卡片，点击跳到 /resources/:id。
+	Boards []model.BoardRef `json:"boards"`
 }
 
 // toArticleResp 把数据库模型转成带正文的对外结构体，转换只发生在 handler 层。
@@ -53,6 +56,7 @@ func toArticleResp(a *model.Article) articleResp {
 		Author:    authorBrief(a),
 		CreatedAt: a.CreatedAt,
 		Tags:      tagsOrEmpty(a.Tags),
+		Boards:    boardsOrEmpty(a.Boards),
 	}
 }
 
@@ -65,6 +69,15 @@ func tagsOrEmpty(tags []string) []string {
 		return []string{}
 	}
 	return tags
+}
+
+// boardsOrEmpty 与 tagsOrEmpty 同理：nil 会被序列化成 null，
+// 前端就得同时处理三种「没有引用」的形态。
+func boardsOrEmpty(refs []model.BoardRef) []model.BoardRef {
+	if refs == nil {
+		return []model.BoardRef{}
+	}
+	return refs
 }
 
 // articleExcerptLimit 是列表摘要保留的字符数（按 rune 算，不是字节）。
@@ -147,6 +160,10 @@ type createArticleReq struct {
 	// Tags 是标签名，最多 3 个、每个最长 32 字，具体校验在 service 的 normalizeTags。
 	// 用名字而不是 tag id：前端发帖时标签可能是当场新建的，还没有 id。
 	Tags []string `json:"tags"`
+	// Boards 是引用的资料板块 id，最多 3 个，必须真实存在。
+	// 用 id 而不是名字：板块是已经存在的实体，不存在「当场新建」的情况，
+	// 而名字可能重复，客户端只能靠 id 指认。
+	Boards []uint `json:"boards"`
 }
 
 // articleDetailResp 是详情接口专用的响应，比列表多点赞数与浏览数。

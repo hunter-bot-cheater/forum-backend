@@ -70,6 +70,28 @@
         </button>
       </div>
 
+      <!-- 引用的资料板块。位置在点赞/编辑之后、评论之前：
+           它属于「读完正文还想往下拿东西」的那一步，不是正文的一部分，
+           但也不该排到评论区后面——没人会翻过十条评论去找课件。 -->
+      <section v-if="article.boards.length > 0" class="dt-boards">
+        <h2 class="dt-boards__title">相关资料</h2>
+        <div class="dt-boards__list">
+          <router-link
+            v-for="b in article.boards"
+            :key="b.id"
+            :to="'/resources/' + String(b.id)"
+            class="dt-board"
+          >
+            <el-icon :size="18" class="dt-board__icon"><FolderOpened /></el-icon>
+            <span class="dt-board__main">
+              <span class="dt-board__name">{{ b.name }}</span>
+              <span class="dt-board__count">{{ b.resource_count }} 份资料</span>
+            </span>
+            <span class="dt-board__go">去看看 →</span>
+          </router-link>
+        </div>
+      </section>
+
       <section class="dt-comments">
         <h2 class="dt-comments__title">
           评论
@@ -936,6 +958,77 @@ function goTag(name: string) {
 .dt-like__icon {
   font-size: 15px;
   line-height: 1;
+}
+
+/* 引用的资料板块。做成横向卡片而不是一段文字链接：
+   板块名 + 份数 + 「去看看」三个信息并排，读者一眼就知道点进去能拿到什么。 */
+.dt-boards {
+  padding: 20px 0;
+  border-bottom: 1px solid var(--dt-line);
+}
+
+.dt-boards__title {
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--dt-text);
+}
+
+/* auto-fill 而不是固定三列：这篇文章可能只引用了一个板块，
+   固定三列会让那一张卡只占三分之一宽、右边空两块。 */
+.dt-boards__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.dt-board {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--dt-line);
+  border-radius: var(--fs-radius);
+  background: var(--fs-surface);
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.dt-board:hover {
+  border-color: var(--fs-primary);
+  background: var(--fs-primary-faint);
+}
+
+.dt-board__icon {
+  flex: none;
+  color: var(--fs-primary);
+}
+
+.dt-board__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dt-board__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--dt-text);
+}
+
+.dt-board__count {
+  font-size: 12px;
+  color: var(--dt-text-weak);
+}
+
+/* 「去看看」推到右端：它是这一行的动作，和左侧信息分开看。 */
+.dt-board__go {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  color: var(--fs-primary);
 }
 
 .dt-comments {

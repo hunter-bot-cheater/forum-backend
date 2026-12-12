@@ -365,7 +365,7 @@ func (h *ArticleHandler) Create(c *gin.Context) {
 	}
 
 	// 三个入参里，只有后三个来自客户端；userID 来自中间件校验过的 token。
-	a, err := h.svc.Create(c.Request.Context(), userID, req.Title, req.Content, req.Tags)
+	a, err := h.svc.Create(c.Request.Context(), userID, req.Title, req.Content, req.Tags, req.Boards...)
 	if err != nil {
 		// 标题正文为空、超长、标签过多或过长都会走到这里，由 MapServiceError 映射成 400。
 		httputil.MapServiceError(c, "create article", err)
@@ -412,7 +412,7 @@ func (h *ArticleHandler) Update(c *gin.Context) {
 		return
 	}
 
-	a, err := h.svc.Update(c.Request.Context(), uint(id), userID, req.Title, req.Content, req.Tags)
+	a, err := h.svc.Update(c.Request.Context(), uint(id), userID, req.Title, req.Content, req.Tags, req.Boards...)
 	if err != nil {
 		// 不存在、不是作者都映射成 404；标题正文或标签不合法映射成 400。
 		httputil.MapServiceError(c, "update article", err)

@@ -81,6 +81,34 @@
         <button type="button" class="composer__suggest-btn" @click="suggestion = ''">不用</button>
       </p>
 
+      <!-- 引用资料板块。
+           场景是「我建了个板块，写篇文章引用它」：文章讲思路，板块里放课件和代码，
+           读者看完正文点一下就直接进板块拿东西，不用自己去「资料」里翻。
+           做成下拉而不是搜索框：板块总共几十个，拉全量比每敲一个字发一次请求快得多。 -->
+      <div class="composer__boards">
+        <el-select
+          v-model="boardIds"
+          class="composer__board-select"
+          multiple
+          filterable
+          clearable
+          :multiple-limit="boardLimit"
+          :disabled="submitting"
+          :loading="boardsLoading"
+          placeholder="引用资料板块（选填）"
+          no-data-text="还没有板块，可以先去「资料」里建一个"
+        >
+          <el-option v-for="b in boardOptions" :key="b.id" :label="b.name" :value="b.id">
+            <span class="composer__board-name">{{ b.name }}</span>
+            <span class="composer__board-count">{{ b.resource_count }} 份</span>
+          </el-option>
+        </el-select>
+        <span class="composer__boards-hint">{{ boardIds.length }}/{{ boardLimit }}</span>
+      </div>
+      <p v-if="boardIds.length === 0" class="composer__tags-tip">
+        引用后读者点文章里的板块就能进资料区，最多 3 个
+      </p>
+
       <div class="composer__foot">
         <!-- 左侧实时统计，右侧操作。
              这里的「字」按字符算，与后端上限（字节）不是同一口径，
@@ -115,6 +143,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
 import { createArticle, getArticle, suggestTag, updateArticle } from '@/api/article'
+import { listBoards, type Board } from '@/api/resource'
 import { useArticleStore } from '@/store/modules/article'
 import { useUserStore } from '@/store/modules/user'
 import { goBack as goBackTo } from '@/utils/nav'
@@ -142,7 +171,8 @@ const loading = ref(false)
 
 // original 是进入编辑页那一刻的原文，用来判断「到底改没改」。
 // 创建态没有原文，dirty 退回成「有没有输入内容」。
-const original = ref({ title: '', content: '', tags: [] as string[] })
+// boards 与其他字段一样留一份快照：只改了引用、正文一个字没动也算改过。
+const original = ref({ title: '', content: '', tags: [] as string[], boards: [] as number[] })
 
 // 与后端 internal/article/service.go 的两个上限保持一致：
 // 标题 varchar(128) 按字符计，正文 text 按字节计（50000 字节）。
@@ -166,6 +196,41 @@ const tagDraft = ref('')
 const suggestion = ref('')
 const suggestAsked = ref(false)
 const submitting = ref(false)
+
+/* ---------- 引用资料板块 ---------- */
+
+// 上限与 internal/article/boards.go 的 maxArticleBoards 一致。
+// el-select 的 multiple-limit 到第 4 个时会静默拒绝，前端自己再显示一个 n/3 计数器，
+// 让「为什么选不上了」有个解释。
+const boardLimit = 3
+
+// boardOptions 是全部板块，进页面拉一次。拉失败就保持空数组：
+// 下拉里没有可选的东西，但正文照写、文章照发——引用只是附加功能。
+const boardOptions = ref<Board[]>([])
+const boardsLoading = ref(false)
+const boardIds = ref<number[]>([])
+
+async function loadBoards() {
+  boardsLoading.value = true
+  try {
+    const data = await listBoards()
+    boardOptions.value = data.list
+  } catch {
+    // 见上：拦截器已经弹过提示，这里不再打扰。
+  } finally {
+    boardsLoading.value = false
+  }
+}
+
+// sameIds 判断两份 id 集合是否一致（顺序无关）。
+// 引用是一组集合：用户把 A、B 改成 B、A，数据上完全等价，不该算「改过」。
+function sameIds(a: number[], b: number[]) {
+  if (a.length !== b.length) {
+    return false
+  }
+  const set = new Set(b)
+  return a.every((id) => set.has(id))
+}
 // submitted 用来区分「发布成功后跳转」和「用户主动离开」：
 // 前者不能再弹「内容还没发布」，否则每次发布成功都会被自己的确认框拦住。
 const submitted = ref(false)
@@ -197,10 +262,16 @@ const dirty = computed(() => {
     return (
       title.value !== original.value.title ||
       content.value !== original.value.content ||
-      !sameTags(tags.value, original.value.tags)
+      !sameTags(tags.value, original.value.tags) ||
+      !sameIds(boardIds.value, original.value.boards)
     )
   }
-  return title.value.trim() !== '' || content.value.trim() !== '' || tags.value.length > 0
+  return (
+    title.value.trim() !== '' ||
+    content.value.trim() !== '' ||
+    tags.value.length > 0 ||
+    boardIds.value.length > 0
+  )
 })
 
 // sameTags 比较两份标签是否一致。
@@ -256,6 +327,10 @@ onBeforeRouteLeave(async () => {
 // 多一次点击才能开始打字是没必要的。
 // 窄屏不聚焦：手机上自动聚焦会立刻弹出软键盘，把刚打开的页面顶掉一半。
 onMounted(async () => {
+  // 板块下拉与拉原文并行：它不影响表单能不能填，
+  // 让用户先看到输入框、下拉晚半秒可用，比整页等两个请求都回来得快。
+  void loadBoards()
+
   if (isEdit.value) {
     loading.value = true
     try {
@@ -274,10 +349,14 @@ onMounted(async () => {
       // 若两者指向同一个数组，加一枚标签会把 original 也一起改掉，
       // dirty 恒为 false —— 编辑态下「只改标签」的保存按钮会一直是灰的。
       tags.value = [...article.tags]
+      // 后端只回还在的板块：软删掉的引用不会出现在 boards 里，
+      // 所以这里拿到的一定是点得进去的那些。
+      boardIds.value = article.boards.map((b) => b.id)
       original.value = {
         title: article.title,
         content: article.content,
         tags: [...article.tags],
+        boards: [...boardIds.value],
       }
     } catch {
       // 404 与网络错误都已由拦截器弹过提示，这里不再弹第二个框。
@@ -408,11 +487,22 @@ async function submit() {
   try {
     let targetID = articleId.value
     if (isEdit.value) {
-      const updated = await updateArticle(articleId.value, title.value.trim(), content.value.trim(), tags.value)
+      const updated = await updateArticle(
+        articleId.value,
+        title.value.trim(),
+        content.value.trim(),
+        tags.value,
+        boardIds.value,
+      )
       targetID = updated.id
       ElMessage.success('已保存')
     } else {
-      const created = await createArticle(title.value.trim(), content.value.trim(), tags.value)
+      const created = await createArticle(
+        title.value.trim(),
+        content.value.trim(),
+        tags.value,
+        boardIds.value,
+      )
       targetID = created.id
       ElMessage.success('发布成功')
     }
@@ -626,6 +716,40 @@ function leave() {
 }
 
 .composer__tags-hint {
+  font-size: 12px;
+  color: var(--fs-text-3);
+}
+
+/* 引用板块这一行：下拉 + 计数器。
+   与标签行拉开 10px，两者是相邻但不同的动作（归类 / 挂资料），
+   贴太近会看成一整块「发布前的杂项设置」。 */
+.composer__boards {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* 下拉不铺满整行：板块名通常四个字，拉满 820px 会显得这一项比正文还重。
+   用 flex: 0 1 360px 让窄屏能收缩到可用宽度。 */
+.composer__board-select {
+  flex: 0 1 360px;
+  min-width: 0;
+}
+
+.composer__boards-hint {
+  font-size: 12px;
+  color: var(--fs-text-3);
+}
+
+/* 下拉项里「份数」推到右端浅色显示：它是选板块时的参考，
+   不是名字的一部分，同色同号会念成「软件安全 12 份」。 */
+.composer__board-name {
+  margin-right: 12px;
+}
+
+.composer__board-count {
+  float: right;
   font-size: 12px;
   color: var(--fs-text-3);
 }

@@ -35,6 +35,16 @@ export interface ArticleListResp {
   page_size: number
 }
 
+// BoardRef 是文章引用的一块资料板块。
+//
+// 后端只回这三个字段：跳转用的 id、显示用的名字、以及卡片上那句「N 份资料」。
+// 板块说明与创建者在这里没有用，多带一份只会让详情缓存变大。
+export interface BoardRef {
+  id: number
+  name: string
+  resource_count: number
+}
+
 // ArticleResp 是「带正文的一篇文章」，发布接口的返回就是它。
 //
 // 刚发布出来的文章点赞数必然是 0，作者本人也谈不上「点过赞」，
@@ -47,6 +57,9 @@ export interface ArticleResp {
   created_at: string
   // tags 与列表同款：发布/编辑成功后前端直接拿它回显，不用再拉一次详情。
   tags: string[]
+  // boards 是这篇文章引用的资料板块，没有引用时是空数组而不是 null。
+  // 详情页据此画「相关资料」卡片，点击跳 /resources/:id。
+  boards: BoardRef[]
 }
 
 // ArticleDetailResp 是详情接口的形状：在 ArticleResp 之上多两个点赞字段。
@@ -139,11 +152,11 @@ export function getArticle(id: number) {
 // tags 是标签名数组，后端会去空白、去重并限制最多 3 个；
 // 前端先做一次同样的上限校验只是为了即时提示，最终判定仍在后端。
 // 标题与正文的合法性由后端最终判定，前端只做「明显不可能通过」的预校验。
-export function createArticle(title: string, content: string, tags: string[]) {
+export function createArticle(title: string, content: string, tags: string[], boards: number[] = []) {
   return request<ArticleResp>({
     url: '/articles',
     method: 'post',
-    data: { title, content, tags },
+    data: { title, content, tags, boards },
   })
 }
 
@@ -153,11 +166,18 @@ export function createArticle(title: string, content: string, tags: string[]) {
 // 所以前端不要指望用这个接口探测文章归属。
 // 标题与正文都是全量提交，没有「只改一项」的用法；
 // tags 同样是全量替换，传空数组就是把这篇文章的标签全部去掉。
-export function updateArticle(id: number, title: string, content: string, tags: string[]) {
+// boards 与 tags 一样是全量替换：传空数组就是把引用全部去掉。
+export function updateArticle(
+  id: number,
+  title: string,
+  content: string,
+  tags: string[],
+  boards: number[] = [],
+) {
   return request<ArticleDetailResp>({
     url: '/articles/' + String(id),
     method: 'put',
-    data: { title, content, tags },
+    data: { title, content, tags, boards },
   })
 }
 

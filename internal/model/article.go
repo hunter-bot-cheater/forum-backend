@@ -41,6 +41,13 @@ type Article struct {
 	// 所以命中缓存的请求也能直接拿到，不必再查一次关联表。
 	Tags []string `gorm:"-" json:"tags"`
 
+	// Boards 是这篇文章引用的资料板块（最多 3 个），与 Tags 同理：
+	// 从 article_boards 关联表填充，随文章一起进详情缓存。
+	//
+	// 引用是「指向」而不是「拷贝」：板块里的资料变了，文章页点进去看到的就是最新的；
+	// 只有板块名与资料数会随缓存过期而短暂滞后（板块目前不支持改名，影响仅限计数）。
+	Boards []BoardRef `gorm:"-" json:"boards"`
+
 	// Excerpt 不是数据库列，只是列表查询时用 SQL 截出来的正文开头。
 	// gorm:"->" 表示只读：写入时 GORM 跳过它，AutoMigrate 也不会给它建列。
 	// json:"-" 是因为 model 不直接对外序列化，且详情缓存会把它整个 marshal 进 Redis，

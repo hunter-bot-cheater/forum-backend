@@ -90,7 +90,10 @@ func NewArticleService(db *gorm.DB, rdb *redis.Client, tagger TagSuggester) *Art
 // 不压发布这条链路的延迟。
 // 返回的错误只有三种：domain.ErrInvalidInput（标题、正文或标签不合法）、
 // domain.ErrDuplicateContent（十分钟内发过一模一样的内容）、以及包装过的数据库错误。
-func (s *ArticleService) Create(ctx context.Context, userID uint, title, content string, tagNames []string) (*model.Article, error) {
+// boardIDs 是这篇文章引用的资料板块，最多 3 个；不引用时一个都不传。
+// 用可变参数而不是多加一个必填形参：绝大多数调用方（测试、以后的后台脚本）
+// 根本不关心引用，多一个参数会让它们全部改一遍，而这里要表达的只是「顺带这些板块」。
+func (s *ArticleService) Create(ctx context.Context, userID uint, title, content string, tagNames []string, boardIDs ...uint) (*model.Article, error) {
 	// 先去掉首尾空白，否则一串空格也能通过「非空」校验。
 	title = strings.TrimSpace(title)
 	content = strings.TrimSpace(content)
@@ -99,6 +102,12 @@ func (s *ArticleService) Create(ctx context.Context, userID uint, title, content
 		return nil, err
 	}
 	tags, err := normalizeTags(tagNames)
+	if err != nil {
+		return nil, err
+	}
+	// 引用的校验放在占位之前：引用错了一个不存在的板块时，
+	// 不该先占掉「10 分钟内不许发同样内容」的坑，否则作者改完再发会被自己挡住。
+	boards, err := s.normalizeArticleBoards(ctx, boardIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +137,10 @@ func (s *ArticleService) Create(ctx context.Context, userID uint, title, content
 			return fmt.Errorf("create article for user %d: %w", userID, err)
 		}
 		// a.ID 由上面的 INSERT 回填，关联表要用它。
-		return replaceArticleTags(tx, a.ID, tags)
+		if err := replaceArticleTags(tx, a.ID, tags); err != nil {
+			return err
+		}
+		return replaceArticleBoards(tx, a.ID, boards)
 	})
 	if err != nil {
 		// 写库失败就把占位还回去。不还的话，用户修好问题再发一次，
@@ -144,6 +156,11 @@ func (s *ArticleService) Create(ctx context.Context, userID uint, title, content
 
 	// 回填给调用方：发布接口会把这篇的完整形状回给前端，带上标签可以直接渲染。
 	a.Tags = tags
+	// 引用同样回填。这里多一次查询，换来的是「发布成功」的响应与详情页形状一致；
+	// 前端拿到后可以直接跳详情，不用再补一次请求。
+	if err := s.fillBoards(ctx, []*model.Article{a}); err != nil {
+		return nil, err
+	}
 
 	// 一个标签都没填就丢一条任务给后台 worker，由它慢慢调模型补上。
 	// 这里不等待：模型最慢要 8 秒，而作者正盯着「发布」按钮；
@@ -184,7 +201,9 @@ func validateArticleInput(title, content string) error {
 // 避免「先查归属再更新」两步之间的竞态（查的时候还是作者，改的时候文章已被转手）。
 //
 // 标签是整体替换：客户端送来的是「这篇应该有哪些标签」，不是增量。
-func (s *ArticleService) Update(ctx context.Context, id, userID uint, title, content string, tagNames []string) (*model.Article, error) {
+// boardIDs 与 Create 一样是可变参数：编辑时不传表示「一个引用都不要」，
+// 传了就整体替换（见 replaceArticleBoards）。
+func (s *ArticleService) Update(ctx context.Context, id, userID uint, title, content string, tagNames []string, boardIDs ...uint) (*model.Article, error) {
 	title = strings.TrimSpace(title)
 	content = strings.TrimSpace(content)
 
@@ -192,6 +211,10 @@ func (s *ArticleService) Update(ctx context.Context, id, userID uint, title, con
 		return nil, err
 	}
 	tags, err := normalizeTags(tagNames)
+	if err != nil {
+		return nil, err
+	}
+	boards, err := s.normalizeArticleBoards(ctx, boardIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +239,10 @@ func (s *ArticleService) Update(ctx context.Context, id, userID uint, title, con
 		if res.RowsAffected == 0 {
 			return fmt.Errorf("article %d: %w", id, domain.ErrNotFound)
 		}
-		return replaceArticleTags(tx, id, tags)
+		if err := replaceArticleTags(tx, id, tags); err != nil {
+			return err
+		}
+		return replaceArticleBoards(tx, id, boards)
 	})
 	if err != nil {
 		return nil, err
@@ -647,6 +673,10 @@ func (s *ArticleService) queryDetail(ctx context.Context, id uint) (*model.Artic
 	// 标签跟着文章一起进出缓存：命中缓存的请求不用再查一次关联表。
 	// 代价是编辑标签之后必须删缓存，Update 里已经这么做了。
 	if err := s.fillTags(ctx, []*model.Article{&a}); err != nil {
+		return nil, err
+	}
+	// 引用也随文章一起进出缓存，命中缓存的详情不必再查一次关联表。
+	if err := s.fillBoards(ctx, []*model.Article{&a}); err != nil {
 		return nil, err
 	}
 	return &a, nil
