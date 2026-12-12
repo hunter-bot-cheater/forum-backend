@@ -72,6 +72,22 @@ describe('注册页', () => {
     expect(wrapper.find('.reg__admin').classes()).toContain('is-hidden')
   })
 
+  it('校验不绑在失焦上：点一下输入框再点空白不会红', () => {
+    // 断言规则配置而不是红字：Element Plus 的错误文案要等 async-validator
+    // 落地、再过 100ms 防抖才渲染，jsdom 里拿不到稳定结果。
+    // 「什么时候校验」这件事写在 trigger 上——空数组 = 任何事件都不触发，
+    // 只有点按钮手动 validate() 时才跑。红色提示本身已在浏览器里实测。
+    const wrapper = mountRegister()
+    const { rules } = wrapper.vm as unknown as {
+      rules: Record<string, { trigger?: unknown }[]>
+    }
+
+    expect(rules.username[0].trigger).toEqual([])
+    expect(rules.password[0].trigger).toEqual([])
+    // 口令是 computed 出来的，只在选管理员时才有规则。
+    expect(rules.adminToken).toEqual([])
+  })
+
   it('普通用户提交不会被口令拦住', async () => {
     const wrapper = mountRegister()
 

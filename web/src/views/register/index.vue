@@ -1,5 +1,5 @@
 <template>
-  <AuthCard title="创建账号" subtitle="注册后用同一个账号浏览、发帖与收发私信。">
+  <AuthCard title="创建账号">
     <el-form
       ref="formRef"
       :model="form"
@@ -48,8 +48,6 @@
             :prefix-icon="Key"
           />
         </el-form-item>
-        <!-- 说明只在这一栏可用时出现：普通用户不需要知道有口令这回事。 -->
-        <p class="reg__hint">口令由站长私下提供，不对会注册失败；注册成功后这个账号有管理后台权限。</p>
       </div>
 
       <el-button type="primary" class="reg__submit" :loading="loading" @click="onSubmit">
@@ -64,7 +62,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Key, Lock, User } from '@element-plus/icons-vue'
@@ -86,15 +84,33 @@ const form = reactive({
 // 口令只在选了管理员时才是必填。
 // 用 computed 让规则跟着身份变：写死 required 的话，普通用户会被一个
 // 根本没显示的字段拦住，点注册没有任何反应，很难自己看出原因。
+//
+// 所有规则的 trigger 都是空数组 = 哪个事件都不触发，只有点按钮时
+// 手动 validate() 才跑。写 blur 的话，点一下密码框再点空白就红一片。
 const rules = computed<FormRules>(() => ({
-  username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
-  password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
-  role: [{ required: true, message: '请选择身份', trigger: 'change' }],
+  username: [{ required: true, message: '请输入用户名', trigger: [] }],
+  password: [{ required: true, message: '请输入密码', trigger: [] }],
+  role: [{ required: true, message: '请选择身份', trigger: [] }],
   adminToken:
     form.role === 'admin'
-      ? [{ required: true, message: '请输入管理员口令', trigger: 'blur' }]
+      ? [{ required: true, message: '请输入管理员口令', trigger: [] }]
       : [],
 }))
+
+// 开始输入就撤掉该字段的红字：报错只该出现在「点了注册却没填」那一刻。
+for (const field of ['username', 'password', 'adminToken'] as const) {
+  watch(
+    () => form[field],
+    () => formRef.value?.clearValidate(field),
+  )
+}
+
+// 切身份时清掉口令那一条的报错：从「管理员」切回「普通用户」再切回来，
+// 上次的红字会原地留着，而这时用户什么都还没做。
+watch(
+  () => form.role,
+  () => formRef.value?.clearValidate('adminToken'),
+)
 
 async function onSubmit() {
   if (!formRef.value) return
@@ -137,13 +153,6 @@ async function onSubmit() {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
-}
-
-.reg__hint {
-  margin: -8px 0 16px;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--fs-text-3);
 }
 
 /* 按钮跟着口令区一起下移，不再压在口令框上。 */

@@ -39,7 +39,6 @@
         </div>
 
         <h1 class="auth__title">{{ title }}</h1>
-        <p class="auth__sub">{{ subtitle }}</p>
 
         <div class="auth__body">
           <slot />
@@ -64,7 +63,6 @@
 withDefaults(
   defineProps<{
     title: string
-    subtitle: string
     points?: string[]
   }>(),
   {
@@ -283,13 +281,6 @@ withDefaults(
   font-weight: 700;
   letter-spacing: 0.5px;
   color: var(--fs-text-1);
-}
-
-.auth__sub {
-  margin-top: 8px;
-  font-size: 13.5px;
-  line-height: 1.7;
-  color: var(--fs-text-3);
 }
 
 .auth__body {
