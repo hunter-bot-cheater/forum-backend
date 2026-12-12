@@ -217,11 +217,6 @@
       <!-- ================= 站内公告 ================= -->
       <div v-if="activePanel === 'announcement'" class="anc-panel">
         <div v-loading="announcementForm.loading" class="fs-card anc-panel__card">
-          <p class="anc-panel__hint">
-            公告会以弹窗形式出现在每个访客进站时，看完可以点顶栏的喇叭图标再打开。
-            写清本站怎么用、遇到问题往哪反馈；改完点「保存并发布」才会生效。
-          </p>
-
           <label class="anc-panel__label" for="anc-title">标题</label>
           <el-input
             id="anc-title"
@@ -797,13 +792,6 @@ async function saveTag(item: AdminTagItem) {
 
 .anc-panel__card {
   padding: 20px 22px;
-}
-
-.anc-panel__hint {
-  margin: 0 0 18px;
-  font-size: 13px;
-  line-height: 1.75;
-  color: var(--fs-text-2);
 }
 
 /* 标签单独一行放在输入框上方：el-form-item 在只有两个字段时

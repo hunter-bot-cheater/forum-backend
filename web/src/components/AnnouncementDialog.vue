@@ -81,13 +81,19 @@ function onVisible(value: boolean) {
 </script>
 
 <style scoped>
-/* 标题与角标同一行：角标说明「这条是什么」，标题才是内容。
-   拆成两行会让弹窗头部占掉三分之一屏。 */
+/* 角标独占一行、标题在下面另起一行：
+   公告标题常常是一句完整的话（「本站使用说明与反馈方式」），
+   和角标挤在同一行时会被压到一行末尾、再被省略号截断。 */
 .anc__head {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  /* 靠左对齐而不是拉伸：flex-direction: column 下 align-items 默认 stretch，
+     角标会被拉成整条宽度的色块。 */
+  align-items: flex-start;
+  gap: 8px;
   min-width: 0;
+  /* 给右上角的叉号留位置：标题换行后长度不受控，不加会被压到按钮下面。 */
+  padding-right: 28px;
 }
 
 .anc__badge {
@@ -105,10 +111,10 @@ function onVisible(value: boolean) {
   margin: 0;
   font-size: 18px;
   font-weight: 600;
+  /* 标题换到独立一行后允许折行：长标题宁可占两行，也不要被截掉后半句。 */
+  line-height: 1.45;
   color: var(--fs-text-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 
 /* 正文限高并允许滚动：公告可能写得很长（功能清单 + 反馈方式），
