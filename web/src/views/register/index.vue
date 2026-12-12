@@ -5,6 +5,7 @@
       :model="form"
       :rules="rules"
       size="large"
+      :validate-on-rule-change="false"
       @keyup.enter="onSubmit"
     >
       <el-form-item prop="username">
@@ -33,21 +34,27 @@
         </el-radio-group>
       </el-form-item>
 
-      <el-form-item v-if="form.role === 'admin'" prop="adminToken">
-        <el-input
-          v-model="form.adminToken"
-          type="password"
-          show-password
-          placeholder="管理员口令"
-          :prefix-icon="Key"
-        />
-      </el-form-item>
-      <!-- 说明只在这一栏出现时给：普通用户不需要知道有口令这回事。 -->
-      <p v-if="form.role === 'admin'" class="reg__hint">
-        口令由站长私下提供，口令不对会注册失败。注册成功后这个账号就有管理后台权限。
-      </p>
+      <!-- 口令就在「注册并登录」正上方，而且始终占着这块位置：
+           切换身份时它只变显隐、不插入不删除，下面的按钮和上面的单选框都不会上下跳。
+           用 visibility 而不是 v-if——v-if 会把这一块从文档流里抽走，
+           一切换身份整页就长高一百像素。 -->
+      <div class="reg__admin" :class="{ 'is-hidden': form.role !== 'admin' }" :aria-hidden="form.role !== 'admin'">
+        <el-form-item prop="adminToken">
+          <el-input
+            v-model="form.adminToken"
+            type="password"
+            show-password
+            placeholder="管理员口令"
+            :prefix-icon="Key"
+          />
+        </el-form-item>
+        <!-- 说明只在这一栏可用时出现：普通用户不需要知道有口令这回事。 -->
+        <p class="reg__hint">口令由站长私下提供，不对会注册失败；注册成功后这个账号有管理后台权限。</p>
+      </div>
 
-      <el-button type="primary" :loading="loading" @click="onSubmit">注册并登录</el-button>
+      <el-button type="primary" class="reg__submit" :loading="loading" @click="onSubmit">
+        注册并登录
+      </el-button>
     </el-form>
 
     <template #foot>
@@ -117,10 +124,31 @@ async function onSubmit() {
   margin-bottom: 4px;
 }
 
+/* 口令区块常驻。隐藏时只把内容藏起来、位置留着，
+   切换身份时整页的高度与按钮位置都保持不变。 */
+.reg__admin {
+  /* 与上面几个表单项的间距对齐，显隐切换时这一块的起点不动。 */
+  margin-top: 2px;
+  transition: opacity 0.12s;
+}
+
+.reg__admin.is-hidden {
+  /* visibility 而不是 display：占位保留，且隐藏的输入框不会被 Tab 到。 */
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .reg__hint {
   margin: -8px 0 16px;
   font-size: 12px;
   line-height: 1.7;
   color: var(--fs-text-3);
+}
+
+/* 按钮跟着口令区一起下移，不再压在口令框上。 */
+.reg__submit {
+  margin-top: 4px;
+  width: 100%;
 }
 </style>
