@@ -2,8 +2,8 @@
   <div class="fs-container feed">
     <!-- 主列：文章流 -->
     <div class="feed__main">
-      <div class="feed__head">
-        <h1 class="feed__title">文章</h1>
+      <div class="fs-page-head feed__head">
+        <h1 class="fs-page-title">文章</h1>
         <!-- 搜索态换成「找到 N 篇」：用户此刻关心的是「这个关键词有多少结果」，
              「共 N 篇」会被误读成站内文章总数。 -->
         <span v-if="store.total > 0" class="feed__count">
@@ -241,21 +241,20 @@ function goWrite() {
   align-items: start;
 }
 
+/* 标题、外边距、行高都来自全局的 .fs-page-head / .fs-page-title，
+   这里只保留本页独有的东西：标题与计数之间的缝、搜索框的位置。 */
 .feed__head {
-  display: flex;
-  align-items: baseline;
+  /* 本页是「标题 + 计数 + 搜索框」三件从左往右排，搜索框靠 margin-left: auto 顶右。
+     全局那套是 space-between（标题左、按钮右），这里的元素更多，改回从头排。 */
+  justify-content: flex-start;
   gap: 10px;
-  margin-bottom: 14px;
-  padding: 0 2px;
-}
-
-.feed__title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--fs-text-1);
 }
 
 .feed__count {
+  /* 顶对齐的标题行里，计数要和标题中线对齐，不能被顶到行首。
+     line-height 与标题同为 32px，一行文字正好落在标题的垂直中线上。 */
+  align-self: center;
+  line-height: 32px;
   font-size: 13px;
   color: var(--fs-text-3);
 }

@@ -26,6 +26,15 @@ vi.mock('@/store/modules/notification', () => ({
   useNotificationStore: () => ({ summary: { total: 0 } }),
 }))
 
+// 公告 store 也换成替身。不 mock 的话它会真的去 new 一个 pinia store，
+// 而这里没有装 pinia——整份用例全量跑时能过（前面的文件恰好激活过 pinia），
+// 单独跑这个文件就四条全红。测试之间不该有这种隐式依赖。
+const announcementState = { hasUnseen: false, open: vi.fn() }
+
+vi.mock('@/store/modules/announcement', () => ({
+  useAnnouncementStore: () => announcementState,
+}))
+
 const route = { path: '/hot', fullPath: '/hot' }
 const push = vi.fn()
 
@@ -52,6 +61,7 @@ function mountHeader() {
         ChatDotRound: iconStub,
         Bell: iconStub,
         ArrowDown: iconStub,
+        Promotion: iconStub,
       },
     },
   })
@@ -104,5 +114,30 @@ describe('顶栏用户区', () => {
     const wrapper = mountHeader()
 
     expect(wrapper.text()).not.toContain('未登录')
+  })
+})
+
+describe('主导航', () => {
+  // 回归用例：选中态靠加粗，中文加粗后字宽会变，切换栏目时后面的链接被顶着横移，
+  // 顶栏看起来「抖一下」。CSS 用 .hdr__link::after { content: attr(data-label) }
+  // 复制一份隐形加粗文本把宽度占住，这里守住那个属性还在。
+  // （宽度是否真的不变只能在浏览器里量，单测只能守到属性这一层。）
+  it('每个入口都带 data-label，占住加粗后的宽度', () => {
+    const wrapper = mountHeader()
+
+    const links = wrapper.findAll('.hdr__link')
+    expect(links.length).toBe(5)
+    for (const link of links) {
+      expect(link.attributes('data-label')).toBe(link.text())
+    }
+  })
+
+  it('当前栏目及其子页面都保持选中', () => {
+    // route 固定在 /hot：它既不该让别的项亮，也不该自己被漏掉。
+    const wrapper = mountHeader()
+
+    const active = wrapper.findAll('.hdr__link.is-active')
+    expect(active.length).toBe(1)
+    expect(active[0].text()).toBe('热榜')
   })
 })

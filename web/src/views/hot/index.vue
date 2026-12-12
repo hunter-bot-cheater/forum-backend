@@ -1,7 +1,7 @@
 <template>
   <div class="fs-container hot">
-    <div class="hot__head">
-      <h1 class="hot__title">热榜</h1>
+    <div class="fs-page-head hot__head">
+      <h1 class="fs-page-title">热榜</h1>
     </div>
 
     <!-- 整张榜单装进一张卡片：条目之间用细分隔线，而不是每条一张卡。
@@ -49,22 +49,10 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.hot {
-  max-width: 820px;
-}
-
-/* 只剩标题，不再需要 flex 对齐；padding 与 h1 的全局 margin: 0 配合，
-   让标题左边缘和下面卡片的文字起点对齐。 */
-.hot__head {
-  margin-bottom: 14px;
-  padding: 0 2px;
-}
-
-.hot__title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--fs-text-1);
-}
+/* 热榜吃满和文章列表同一个内容宽度。
+   以前是 820px 居中，比文章窄 300px：从「文章」点「热榜」，
+   标题和榜单一起往中间缩，是最明显的那次横跳。
+   榜单条目是「名次 + 标题 + 两个计数」，拉宽后标题拿到更多位置，反而更好扫。 */
 
 .hot__card {
   border: none;

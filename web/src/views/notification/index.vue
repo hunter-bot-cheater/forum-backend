@@ -2,8 +2,8 @@
   <div class="fs-container nt">
     <!-- 页面标题放在卡片外，和文章列表「文章 / 共 N 篇」用同一套版式：
          内容页的标题属于页面层级，不该被包进某一块卡片里。 -->
-    <div class="nt__head">
-      <h1 class="nt__title">通知</h1>
+    <div class="fs-page-head nt__head">
+      <h1 class="fs-page-title">通知</h1>
       <span v-if="totalUnread > 0" class="nt__badge">{{ totalUnread }} 条未读</span>
       <el-button class="nt__read-all" text :disabled="totalUnread === 0" @click="onReadAll">
         全部已读
@@ -296,29 +296,20 @@ function onPage(next: number) {
 </script>
 
 <style scoped>
-/* 宽度与文章列表主列一致（820px）：两页之间来回切时，
-   内容区的左右边界不该跳来跳去。 */
-.nt {
-  max-width: 820px;
-  margin: 0 auto;
-}
+/* 宽度与文章、资料、热榜共用同一个容器宽度，不再单独收窄到 820px。
+   收窄之后再居中，两页之间来回切时整块内容会横向平移 150px。 */
 
+/* 标题与未读杂项排在一行，从左往右排，右边的「全部已读」自己顶到最右。
+   顶对齐 + 32px 行高都来自全局 .fs-page-head / .fs-page-title。 */
 .nt__head {
-  display: flex;
-  align-items: baseline;
+  justify-content: flex-start;
   gap: 10px;
-  margin-bottom: 14px;
-  padding: 0 2px;
-}
-
-.nt__title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--fs-text-1);
 }
 
 /* 未读数是「可扫读」信息，做成胶囊而不是纯文字，扫视时更容易抓住。 */
 .nt__badge {
+  /* 跟随 32px 高的标题行居中，而不是被顶到行首。 */
+  align-self: center;
   padding: 2px 8px;
   border-radius: 10px;
   background: var(--fs-like-weak);

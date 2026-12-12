@@ -30,7 +30,6 @@ const user = useUserStore()
 const im = useImStore()
 const notification = useNotificationStore()
 const pool = usePoolStore()
-
 onMounted(() => {
   const token = getToken()
   if (!token) {
@@ -69,33 +68,21 @@ onMounted(() => {
   background: var(--fs-bg);
 }
 
+/* 换页不做淡入。
+   上一版这里是 animation: page-in 0.16s（opacity 0 → 1）。问题在于离场是瞬时的：
+   旧内容一帧内被移除，新内容从全透明开始，观感就是「先白一下、再慢慢浮出来」——
+   页面越长越明显，正是用户说的「元素跳动很多」。
+   现在改成直接换：新组件在同一帧里挂上来，没有空白帧。
+   真正让切换「无感」的是路由分包预取（见 router/prefetch.ts），
+   点下去时组件的代码已经在内存里，不需要先等一个网络往返。 */
+
+/* 内容区垫满一屏：短页面（比如一条 404 提示）撑不满时，
+   底下的灰色背景会露出一截，切回长列表又会缩回去，
+   一高一矮看着像页面在跳。这里给个最小高度让底色始终铺满。 */
 .shell__main {
   flex: 1;
   padding: 20px 24px 48px;
-}
-
-/* 换页时让内容淡入一下。只做进入、不做离场：
-   离场动画要先播完才换内容（transition 的 out-in），中间会空一帧，
-   看起来反而更像整页跳转。
-   子组件只有一个根节点时会带上本组件的作用域属性，所以这条能选中页面本身。 */
-.shell__main > :deep(*) {
-  animation: page-in 0.16s ease-out;
-}
-
-@keyframes page-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-/* 系统里关掉了动画的人不该看到任何淡入。 */
-@media (prefers-reduced-motion: reduce) {
-  .shell__main > :deep(*) {
-    animation: none;
-  }
+  min-height: calc(100dvh - var(--fs-header-h));
 }
 
 /* 沉浸式页面（私信）：去掉内边距并锁死高度，让聊天区自己滚。
