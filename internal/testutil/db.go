@@ -38,6 +38,7 @@ var testTables = []string{
 	// 关联表要排在 articles / tags 前面：虽然 TRUNCATE 前已经关了外键检查，
 	// 但顺序按「子表在前」写，将来改成 DELETE 也不会被外键挡住。
 	"article_tags",
+	"article_boards",
 	"tags",
 	"outbox_events",
 	"notifications",
@@ -52,6 +53,10 @@ var testTables = []string{
 	"pool_shots",
 	"pool_matches",
 	"pool_ratings",
+	// 资料板块：resources 挂在 boards 与 users 上，放在两张父表前面。
+	"resources",
+	"boards",
+	"announcements",
 	"articles",
 	"users",
 }
@@ -183,6 +188,7 @@ func connectAndMigrate(dsn string) (*gorm.DB, error) {
 		&model.Article{},
 		&model.Tag{},
 		&model.ArticleTag{},
+		&model.ArticleBoard{},
 		&model.Comment{},
 		&model.ArticleLike{},
 		&model.OutboxEvent{},
@@ -196,6 +202,9 @@ func connectAndMigrate(dsn string) (*gorm.DB, error) {
 		&model.PoolMatch{},
 		&model.PoolShot{},
 		&model.PoolRating{},
+		&model.Board{},
+		&model.Resource{},
+		&model.Announcement{},
 	); err != nil {
 		return nil, fmt.Errorf("迁移测试库失败: %w", err)
 	}

@@ -48,6 +48,16 @@ func TestSwaggerContractCoversCorePaths(t *testing.T) {
 		"/conversations/unread",
 		"/conversations/with/{user_id}/messages",
 		"/conversations/with/{user_id}/read",
+		// 资料板块：列表、板块详情、板块内资料、全站搜索、单条详情与文件。
+		"/boards",
+		"/boards/{id}",
+		"/boards/{id}/resources",
+		"/resources",
+		"/resources/{id}",
+		"/resources/{id}/file",
+		// 公告：公开读一份，管理员读草稿 / 保存。
+		"/announcement",
+		"/admin/announcement",
 	}
 	for _, path := range want {
 		if _, ok := doc.Paths[path]; !ok {

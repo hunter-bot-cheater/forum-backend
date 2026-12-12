@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	_ "forum-backend/api/swagger"
+	"forum-backend/internal/announcement"
 	"forum-backend/internal/article"
 	"forum-backend/internal/ban"
 	"forum-backend/internal/comment"
@@ -32,6 +33,7 @@ import (
 	"forum-backend/internal/pool"
 	"forum-backend/internal/realtime"
 	"forum-backend/internal/report"
+	"forum-backend/internal/resource"
 	"forum-backend/internal/session"
 	"forum-backend/internal/upload"
 	"forum-backend/internal/user"
@@ -63,6 +65,8 @@ type Deps struct {
 	LLM config.LLMConfig
 	// Upload 是用户上传图片的落盘目录与压缩参数。
 	Upload config.UploadConfig
+	// Resource 是资料板块的落盘目录、单文件上限与每人配额。
+	Resource config.ResourceConfig
 	// Pool 是台球对局的登记表。在 main 里建好再传进来，与 Hub 同理：
 	// 进程退出时 main 要能把它所有对局停掉。
 	Pool *pool.Manager
@@ -94,11 +98,18 @@ func New(deps Deps) (*gin.Engine, error) {
 		return nil, errors.New("router: ddz manager is required")
 	}
 
-	// 管理员白名单为空时，创建活动接口对所有人都是 403。
-	// 装配期提示一次，比等运营点了「创建」才看见 403 好排查：
-	// 那时第一反应通常是怀疑登录态或前端，而不是配置里漏了一行。
-	if len(deps.Admin.UserIDs) == 0 {
-		slog.Warn("router: admin.user_ids is empty, POST /api/floor-events is disabled for everyone")
+	// 管理员的来源有两个：配置白名单（后门）与库里 role=admin 的账号（口令注册）。
+	// 合成一个进程内判定集给中间件与 /users/me 共用，热路径上不查库。
+	adminSet, err := user.NewAdminSet(deps.DB, deps.Admin.UserIDs)
+	if err != nil {
+		return nil, err
+	}
+	// 一个管理员都没有时提示一次：否则运营点了「创建」才看见 403，
+	// 第一反应通常是怀疑登录态或前端，而不是配置里漏了一行。
+	// 口令注册开着也不算「没人」——新管理员可以自己注册进来，不必打扰运维。
+	if adminSet.Len() == 0 && deps.Admin.RegisterToken == "" {
+		slog.Warn("router: no admin configured, admin-only endpoints are disabled for everyone " +
+			"(set admin.user_ids or admin.register_token in config)")
 	}
 
 	// gin.Default 自带的 404/405/panic 处理都返回纯文本，前端统一拆包会失败。
@@ -177,8 +188,12 @@ func New(deps Deps) (*gin.Engine, error) {
 	// 把白名单判定同时交给 /users/me 和 RequireAdmin：
 	// 前端靠 is_admin 决定菜单里出不出现管理后台，判定源必须是同一个，
 	// 否则会出现「菜单里有入口、点进去 403」。
-	userHandler := user.NewUserHandler(userSvc, sessionSvc, loginGuard, followSvc,
-		middleware.AdminChecker(deps.Admin.UserIDs))
+	// 管理员注册的口令在装配期注入一次；注册成功后把 id 加进同一个判定集，
+	// 新管理员不必重启服务就能进管理后台。
+	if deps.Admin.RegisterToken != "" {
+		userSvc.ConfigureAdmin(user.AdminOptions{Token: deps.Admin.RegisterToken, Registrar: adminSet})
+	}
+	userHandler := user.NewUserHandler(userSvc, sessionSvc, loginGuard, followSvc, adminSet.IsAdmin)
 	followHandler := follow.NewHandler(followSvc)
 
 	// 自动标签是可选的：开关打开且填了密钥才注入，否则传 nil，
@@ -259,6 +274,24 @@ func New(deps Deps) (*gin.Engine, error) {
 	}
 	uploadHandler := upload.NewHandler(uploadSvc)
 
+	// 资料板块和头像上传同理，目录在装配期建好：
+	// 数据卷没挂上应该让服务起不来，而不是等第一个传课件的人吃一个 500。
+	// 管理员判定与 /users/me 共用同一份白名单，前端菜单和后端权限才不会打架。
+	resourceSvc, err := resource.NewService(deps.DB, userSvc, resource.Config{
+		Dir:            deps.Resource.Dir,
+		MaxBytes:       deps.Resource.MaxBytes,
+		UserQuotaBytes: deps.Resource.UserQuotaBytes,
+		AccelPrefix:    deps.Resource.AccelPrefix,
+	})
+	if err != nil {
+		return nil, err
+	}
+	resourceHandler := resource.NewHandler(resourceSvc, adminSet.IsAdmin)
+
+	// 公告是每个访客每次打开页面都要读的一行数据，走 Redis 缓存（见 announcement 包）。
+	announcementSvc := announcement.NewService(deps.DB, deps.Redis)
+	announcementHandler := announcement.NewHandler(announcementSvc)
+
 	// 限流器构造失败说明配置填错，跟上面的 nil 校验一样在装配期直接返回。
 	rateLimit, err := middleware.RateLimit(deps.Redis, middleware.RateLimitConfig{
 		Capacity:  deps.RateLimit.Capacity,
@@ -289,6 +322,20 @@ func New(deps Deps) (*gin.Engine, error) {
 		Capacity:  5,
 		Rate:      0.1,
 		KeyPrefix: deps.RateLimit.KeyPrefix + "upload:",
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// 资料上传单独一个桶，与头像上传分开记：
+	// 两者都是一次几十 MB 的写盘，但一个人一天换好几次头像很正常，
+	// 一晚上往课程板块里补十几份课件也很正常。共用一桶时，
+	// 传完头像转头传课件就会撞上 429。
+	// 容量 6、每 10 秒补一个：连传六份够用，刷盘的人补不回来。
+	resourceLimit, err := middleware.RateLimit(deps.Redis, middleware.RateLimitConfig{
+		Capacity:  6,
+		Rate:      0.1,
+		KeyPrefix: deps.RateLimit.KeyPrefix + "resource:",
 	})
 	if err != nil {
 		return nil, err
@@ -384,6 +431,20 @@ func New(deps Deps) (*gin.Engine, error) {
 	{
 		uploads.POST("/avatar", uploadHandler.Avatar)
 	}
+
+	// 资料上传同样单独建组：api 组的 limitBody 是 1 MiB，
+	// 一份扫描版讲义轻松十倍于它，挂在 api 组里等于所有接口一起放宽。
+	// 路径带 :id，只覆盖「往某个板块里传文件」这一条。
+	resourceUploads := r.Group("/api/boards/:id/resources")
+	resourceUploads.Use(limitBody(resourceHandler.BodyLimit()))
+	resourceUploads.Use(rateLimit)
+	resourceUploads.Use(middleware.JWTAuth(deps.JWT))
+	// 资料是别人也会看的内容，被封禁的人不该还能往公共板块里塞文件。
+	resourceUploads.Use(middleware.RequireActive(banStore))
+	resourceUploads.Use(resourceLimit)
+	{
+		resourceUploads.POST("", resourceHandler.Upload)
+	}
 	{
 		api.POST("/register", credentialLimit, userHandler.Register)
 		api.POST("/login", credentialLimit, userHandler.Login)
@@ -416,6 +477,24 @@ func New(deps Deps) (*gin.Engine, error) {
 		api.GET("/users/:id/followers", optionalAuth, followHandler.Followers)
 		// 活动详情公开：中奖名单本来就是要给人看的。
 		api.GET("/floor-events/:id", floorHandler.Detail)
+
+		// ——资料板块—— 读接口全部公开。
+		// 资料是给人看的资源，游客也应该能进板块、翻列表、把文件下走；
+		// 上传与删除才要求登录（见下面的 write 组与 /api/boards/:id/resources 组）。
+		//
+		// 文件走 /resources/:id/file 而不是把磁盘目录挂成静态目录：
+		// 静态目录公开之后，任何猜到哈希的人都能下载，删掉记录也不会生效。
+		api.GET("/boards", resourceHandler.ListBoards)
+		api.GET("/boards/:id", resourceHandler.BoardDetail)
+		api.GET("/boards/:id/resources", resourceHandler.ListResources)
+		// 全站搜索：静态段 /resources 与通配段 /resources/:id 层数不同，不会互相抢占。
+		// 前端在资料首页用它跨板块找文件，板块页里仍然用上面那条。
+		api.GET("/resources", resourceHandler.SearchResources)
+		api.GET("/resources/:id", resourceHandler.Detail)
+		api.GET("/resources/:id/file", resourceHandler.File)
+
+		// ——公告—— 公开读：来的人不管登没登录都该先看到这份说明。
+		api.GET("/announcement", announcementHandler.Current)
 
 		// 三条 WebSocket 路由不在这里注册：它们挂在下面的 /api/ws 组上，
 		// 用单独一个限流桶（见 wsLimit 的注释）。
@@ -511,6 +590,12 @@ func New(deps Deps) (*gin.Engine, error) {
 				write.DELETE("/users/:id/follow", followHandler.Unfollow)
 
 				write.POST("/articles", articleHandler.Create)
+				// 建板块是普通用户行为（谁都能为一个课程开一块），所以放在 write 组，
+				// 只要求「登录且未被封禁」，不进 admin 组。
+				write.POST("/boards", resourceHandler.CreateBoard)
+				// 上传走 /api/boards/:id/resources 那个单独的大 body 组；
+				// 删除是普通的小 JSON 请求，留在这里即可。
+				write.DELETE("/resources/:id", resourceHandler.Delete)
 				// 标签建议放在发布之前调：写作页边写边问，把模型冷启动挪出发布链路。
 				// 路径是静态段，与下面的 /articles/:id 不冲突（gin 静态优先）。
 				// 它每次都要花一次模型额度，所以也在写组里：被封禁的账号不该继续消耗额度。
@@ -539,7 +624,7 @@ func New(deps Deps) (*gin.Engine, error) {
 			// 处置动作是他维持秩序的手段，被封了就没法撤销误判。
 			// 所以这一组只挂 RequireAdmin，不进上面的 write 组；
 			// 路径前缀也不统一到这里，运营类接口（/floor-events）与管理后台（/admin）各用各的路径。
-			admin := auth.Group("", middleware.RequireAdmin(deps.Admin.UserIDs))
+			admin := auth.Group("", middleware.RequireAdmin(adminSet.IsAdmin))
 			{
 				// 创建活动是运营动作：一个假活动会让抢楼模块白白占住 Redis 发号器
 				// 和一批奖品名额，还会把首页塞满无效入口。
@@ -553,6 +638,11 @@ func New(deps Deps) (*gin.Engine, error) {
 
 					// 标签改名与合并只给管理员：一次操作会改掉成千上万篇文章的标签，
 					// 普通用户误点一下就得靠对账式的数据修复才能还原。
+					// 公告只有管理员能写：它是全站唯一的「官方口吻」内容，
+					// 谁都能改就等于谁都能冒充站方发通知。
+					adminAPI.GET("/announcement", announcementHandler.Draft)
+					adminAPI.PUT("/announcement", announcementHandler.Save)
+
 					adminAPI.GET("/tags", articleHandler.ListTagsForAdmin)
 					adminAPI.PUT("/tags/:id", articleHandler.RenameTag)
 				}

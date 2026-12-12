@@ -1,19 +1,20 @@
 # 社区论坛
 
-基于 Go 与 Vue 3 的社区论坛系统。覆盖内容发布、社交关系、实时消息与在线对战四类能力，附带完整的测试、可观测性与容器化部署方案。
+基于 Go 与 Vue 3 的社区论坛系统。覆盖内容发布、社交关系、实时消息、在线对战与资料共享五类能力，附带完整的测试、可观测性与容器化部署方案。
 
-A community forum system built with Go and Vue 3, covering content publishing, social features, real-time messaging and online games.
+A community forum system built with Go and Vue 3, covering content publishing, social features, real-time messaging, online games and file sharing.
 
 ## 功能
 
 | 模块 | 能力 |
 |---|---|
-| 账号 | 注册、登录、访问令牌与刷新令牌、资料编辑、头像上传、公开主页 |
-| 内容 | 文章发布与编辑、分页列表、关键词搜索、标签筛选、作者筛选、作者删除 |
+| 账号 | 注册（可选普通用户 / 管理员，管理员需注册口令）、登录、访问令牌与刷新令牌、资料编辑、头像上传、公开主页 |
+| 内容 | 文章发布与编辑、分页列表、关键词搜索、标签筛选、作者筛选、引用资料板块、作者删除 |
+| 资料 | 板块创建、PDF 与 Office 文档上传、板块内搜索与跨板块搜索、图片与 PDF 在线预览、下载计数、按人配额 |
 | 互动 | 点赞、评论、两层回复、关注与粉丝、浏览数去重统计 |
 | 发现 | 热榜（点赞与浏览加权）、标签云、全文搜索 |
 | 消息 | 一对一会话、游标分页、幂等发送、站内通知分类与已读、WebSocket 实时推送 |
-| 治理 | 内容举报、管理员处置（驳回、下架、封禁）、标签改名与合并、抢楼活动 |
+| 治理 | 站内公告（管理员撰写与发布，进站自动弹出、顶栏可再打开）、内容举报、管理员处置（驳回、下架、封禁）、标签改名与合并、抢楼活动 |
 | 对战 | 2D 台球实时对局（邀请、机器人、观战、回放、再约）、斗地主（2 至 4 人、房主调整人数、观战） |
 | 运维 | 健康检查、Prometheus 指标、结构化日志、接口限流、容器编排 |
 
@@ -42,6 +43,7 @@ A community forum system built with Go and Vue 3, covering content publishing, s
 | 缓存 | Cache Aside 读写策略，TTL 加随机抖动，空值缓存，singleflight 合并回源，Redis 故障时降级直查数据库 |
 | 领域事件 | 业务事务内写 outbox 表，relay 搬运至 Redis Stream，消费者落库或推送，消费失败可重投 |
 | 实时推送 | WebSocket Hub 统一管理连接，支持心跳、慢客户端剔除与在线数统计 |
+| 资料存储 | 文件按内容哈希命名、临时文件加 rename 原子落盘；下载先经鉴权接口，生产用 `X-Accel-Redirect` 交给 Nginx 发字节 |
 | 对战 | 台球在客户端计算球体物理并随出杆上行，服务端校验规则后广播同一份帧；斗地主的发牌、叫分、牌型判定与结算全部在服务端完成 |
 
 ## 目录结构
@@ -63,6 +65,7 @@ internal/
   ddz/             斗地主（engine 子包含发牌、叫分、牌型与 AI）
   gamekit/         两个游戏的公共连接与房间能力
   upload/ report/ ban/ 头像、举报、封禁
+  resource/        资料板块与文件（白名单、配额、去重、鉴权下载）
   middleware/      鉴权、限流、日志
   metrics/ router/ 指标与路由装配
   testutil/        测试夹具
@@ -149,24 +152,29 @@ cd web && npm run lint && npm run type-check
 | `ws` | 允许的 Origin |
 | `log` | 级别、格式、落盘与轮转 |
 | `metrics` | 开关与访问令牌 |
-| `admin` | 管理员用户 id 白名单 |
+| `admin` | 管理员用户 id 白名单、管理员注册口令（留空即关闭管理员注册） |
 | `llm` | 标签建议功能的模型地址与密钥 |
 | `upload` | 目录、体积上限、缩放尺寸、质量 |
+| `resource` | 资料目录、单文件上限、每人配额、Nginx 加速前缀 |
 
 密码与密钥支持环境变量注入，包括 `MYSQL_PASSWORD`、`REDIS_PASSWORD`、`JWT_SECRET`、`LLM_API_KEY`、`METRICS_TOKEN`。
 
-安全默认值：`admin.user_ids` 为空表示没有任何账号拥有管理权限，管理接口全部不可用。
+安全默认值：`admin.user_ids` 为空、库内也没有 `role = 'admin'` 的账号时，没有任何账号拥有管理权限，管理接口全部不可用；`admin.register_token` 留空即关闭「用口令注册管理员」这条通道，配了就必须不少于 16 个字符（启动期校验，短口令直接拒绝启动）。口令本身不落库、不进日志，比对用常量时间比较。
 
 ## 接口概览
 
 | 分组 | 路径 | 鉴权 |
 |---|---|---|
-| 账号 | `/api/register`、`/api/login`、`/api/auth/refresh`、`/api/auth/logout` | 公开 |
+| 账号 | `/api/register`（可选 `role` 与 `admin_token`）、`/api/login`、`/api/auth/refresh`、`/api/auth/logout` | 公开 |
 | 文章 | `/api/articles`、`/api/articles/:id`、`/api/articles/hot`、`/api/tags` | 公开读 |
 | 社交 | `/api/users/:id`、`/api/users/:id/followers`、`/api/users/:id/following` | 公开读 |
 | 互动 | `POST /api/articles`、`PUT /api/articles/:id`、`POST /api/articles/:id/comments`、`PUT /api/articles/:id/like`、`PUT /api/users/:id/follow` | 登录 |
 | 消息 | `/api/conversations`、`/api/notifications` | 登录 |
 | 上传 | `POST /api/uploads/avatar` | 登录 |
+| 资料 | `/api/boards`、`/api/boards/:id`、`/api/boards/:id/resources`、`/api/resources`（跨板块搜标题）、`/api/resources/:id`、`/api/resources/:id/file` | 公开读 |
+| 资料写 | `POST /api/boards`、`POST /api/boards/:id/resources`、`DELETE /api/resources/:id`（仅上传者本人与管理员） | 登录 |
+| 公告 | `/api/announcement` | 公开 |
+| 公告写 | `/api/admin/announcement`、`GET /api/admin/announcement`（含未发布草稿） | 管理员 |
 | 管理 | `/api/admin/reports`、`/api/admin/tags` | 管理员 |
 | 台球 | `/api/pool/rooms`、`/api/pool/invites`、`/api/pool/matches/:id/replay` | 登录 |
 | 斗地主 | `/api/ddz/tables`、`/api/ddz/my-table`、`/api/ddz/invites` | 登录 |
@@ -196,6 +204,8 @@ GIN_MODE=release ./bin/forum-server-linux
 ```
 
 Nginx 负责托管 `web/dist` 并将 `/api` 反向代理到后端，配置样例见 `deploy/nginx.conf.example`。生产环境建议关闭自动迁移，改用 `forum-migrate` 显式建表。
+
+头像与资料落在两处不同的目录：`uploads/` 由 Nginx 整目录公开，`storage/` 只经 `/api/resources/:id/file` 鉴权后发出。两者都是运行时数据，容器部署时都要挂到宿主机（见 `deploy/prod/docker-compose.prod.yml`），否则重建镜像会把用户文件一起清掉。
 
 ### 发版
 
@@ -227,6 +237,7 @@ Nginx 负责托管 `web/dist` 并将 `/api` 反向代理到后端，配置样例
 | `docs/12` | 台球实时对战设计 |
 | `docs/13` | 斗地主设计 |
 | `docs/14` | 各模块实现细节与设计决策 |
+| `docs/15` | 压测手册：工具、限流约束、三条路线与结果判读 |
 
 ## 开发约定
 
