@@ -130,7 +130,9 @@
       </div>
 
       <!-- ================= 标签管理 ================= -->
-      <div v-else class="pin-scroll">
+      <!-- 必须是 v-else-if 而不是 v-else：写成 v-else 时它兜住的是「不是举报处理」，
+           后来加的「站内公告」也被算进去，于是点公告页签下面照样铺着一张标签表格。 -->
+      <div v-else-if="activePanel === 'tags'" class="pin-scroll">
         <div class="adm__bar">
           <el-input
             v-model="tags.keyword"
