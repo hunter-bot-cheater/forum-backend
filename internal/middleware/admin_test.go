@@ -24,7 +24,7 @@ func setUser(id uint) gin.HandlerFunc {
 // 顺序与真实路由一致：RequireAdmin 必须排在认证之后。
 func adminProbe(adminIDs []uint, loginAs uint, calls *int) *gin.Engine {
 	r := gin.New()
-	r.POST("/admin", setUser(loginAs), RequireAdmin(adminIDs), func(c *gin.Context) {
+	r.POST("/admin", setUser(loginAs), RequireAdmin(AdminChecker(adminIDs)), func(c *gin.Context) {
 		*calls = *calls + 1
 		c.String(http.StatusOK, "ok")
 	})
@@ -107,7 +107,7 @@ func TestRequireAdminIgnoresZeroInList(t *testing.T) {
 	calls := 0
 	r := gin.New()
 	// 不挂 setUser，模拟「没取到登录用户」：context 里没有 userIDKey。
-	r.POST("/admin", RequireAdmin([]uint{0, 7}), func(c *gin.Context) {
+	r.POST("/admin", RequireAdmin(AdminChecker([]uint{0, 7})), func(c *gin.Context) {
 		calls = calls + 1
 		c.String(http.StatusOK, "ok")
 	})

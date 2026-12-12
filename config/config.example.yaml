@@ -94,15 +94,20 @@ metrics:
   enabled: true
   token: ""
 
-# 管理类接口的白名单：创建抢楼活动（POST /api/floor-events）、
-# 举报处置后台（/api/admin/reports）与标签改名合并（/api/admin/tags）。
-# 填的是 users 表的自增 id，不是用户名。
+# 管理员有两处来源，合在 user.AdminSet 里判定：
+#   1. 下面这份 user_ids 白名单（部署者的后门，改完重启生效）；
+#   2. 注册页选「管理员」并用 register_token 开通的账号（落在 users.role）。
+# 两者都空 = 没有任何管理员，管理接口对所有人 403（安全默认）。
 # 这份名单同时决定 GET /users/me 里的 is_admin：前端靠它决定菜单里出不出现
-# 「管理后台」入口，两处判定共用 middleware.AdminChecker，不会一处开一处关。
-# 留空 = 谁都调不了（安全默认）：忘配时接口是关的，而不是对全部登录用户敞开。
-# 列表类型不支持用环境变量覆盖（viper 不会把逗号分隔的字符串拆成切片），改完重启生效。
+# 「管理后台」入口，判定与 RequireAdmin 共用同一个函数。
+# 列表类型不支持用环境变量覆盖（viper 不会把逗号分隔的字符串拆成切片）。
 admin:
+  # users 表的自增 id，不是用户名。
   user_ids: []
+  # 管理员注册口令。填了就允许注册页选「管理员」并凭它注册，留空 = 关闭。
+  # 至少 16 个字符：它等于「管理员的注册密码」，太短可以被逐位试出来。
+  # 只能通过 SSH / 私聊传递，绝不写进仓库；泄露后立刻换掉并重启。
+  register_token: ""
 
 # 自动标签：发布文章时如果一个标签都没填，让大模型给它起一个。
 # 必须 enabled: true 且 api_key 非空才生效，关闭时发布接口不会发任何外部请求。
@@ -138,3 +143,24 @@ upload:
   jpeg_quality: 82
   # 解码前的像素上限，挡「几百 KB 的 PNG 解出几亿像素」这类解压炸弹。
   max_pixels: 12000000
+
+# 资料板块（课件、试卷、实验报告、截图）。
+#
+# 与 upload 的区别：头像必须缩成 256 px 小图，资料必须原样保存——
+# 用户下载下来要和上传前一模一样，所以这里不做任何重编码。
+#
+# dir 不要指向 uploads/：那个目录被 Nginx 整目录公开，
+# 资料放进去等于绕过鉴权，任何人拿到地址就能下载。
+# 这里的文件只能经 /api/resources/:id/file 发出（生产由 Nginx 走 X-Accel-Redirect）。
+resource:
+  dir: storage
+  # 单文件上限 30 MB：覆盖扫描版讲义与带图的实验报告。
+  # 更大的多半是整本教材或视频，那类文件应该走网盘。
+  max_bytes: 31457280
+  # 每个用户的总占用上限 300 MB。按一个班 30 人算，
+  # 最坏情况 9 GB，仍在当前磁盘余量之内。
+  user_quota_bytes: 314572800
+  # 非空时下载交给 Nginx 发字节，Go 只回一个 X-Accel-Redirect 头。
+  # 生产写 /_files，Nginx 侧对应 location /_files/ { internal; alias ...; }。
+  # 本机留空表示由 Go 直接发文件，不依赖 Nginx。
+  accel_prefix: ""

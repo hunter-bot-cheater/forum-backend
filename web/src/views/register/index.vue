@@ -23,6 +23,30 @@
           :prefix-icon="Lock"
         />
       </el-form-item>
+
+      <!-- 身份选择放在密码下面：绝大多数人只是注册普通账号，
+           把它放最前面会让每个人都要先做一个与自己无关的选择。 -->
+      <el-form-item prop="role" class="reg__role">
+        <el-radio-group v-model="form.role">
+          <el-radio value="user">我是普通用户</el-radio>
+          <el-radio value="admin">我是管理员</el-radio>
+        </el-radio-group>
+      </el-form-item>
+
+      <el-form-item v-if="form.role === 'admin'" prop="adminToken">
+        <el-input
+          v-model="form.adminToken"
+          type="password"
+          show-password
+          placeholder="管理员口令"
+          :prefix-icon="Key"
+        />
+      </el-form-item>
+      <!-- 说明只在这一栏出现时给：普通用户不需要知道有口令这回事。 -->
+      <p v-if="form.role === 'admin'" class="reg__hint">
+        口令由站长私下提供，口令不对会注册失败。注册成功后这个账号就有管理后台权限。
+      </p>
+
       <el-button type="primary" :loading="loading" @click="onSubmit">注册并登录</el-button>
     </el-form>
 
@@ -33,10 +57,10 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { Lock, User } from '@element-plus/icons-vue'
+import { Key, Lock, User } from '@element-plus/icons-vue'
 import AuthCard from '@/components/AuthCard.vue'
 import { useUserStore } from '@/store/modules/user'
 
@@ -45,11 +69,25 @@ const userStore = useUserStore()
 const formRef = ref<FormInstance>()
 const loading = ref(false)
 
-const form = reactive({ username: '', password: '' })
-const rules: FormRules = {
+const form = reactive({
+  username: '',
+  password: '',
+  role: 'user' as 'user' | 'admin',
+  adminToken: '',
+})
+
+// 口令只在选了管理员时才是必填。
+// 用 computed 让规则跟着身份变：写死 required 的话，普通用户会被一个
+// 根本没显示的字段拦住，点注册没有任何反应，很难自己看出原因。
+const rules = computed<FormRules>(() => ({
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
-}
+  role: [{ required: true, message: '请选择身份', trigger: 'change' }],
+  adminToken:
+    form.role === 'admin'
+      ? [{ required: true, message: '请输入管理员口令', trigger: 'blur' }]
+      : [],
+}))
 
 async function onSubmit() {
   if (!formRef.value) return
@@ -58,11 +96,31 @@ async function onSubmit() {
   loading.value = true
   try {
     // 注册接口不自动登录，store.register 内部会再调一次登录拿 token。
-    await userStore.register({ ...form })
-    ElMessage.success('注册成功')
+    await userStore.register({
+      username: form.username,
+      password: form.password,
+      role: form.role,
+      admin_token: form.role === 'admin' ? form.adminToken : undefined,
+    })
+    ElMessage.success(form.role === 'admin' ? '管理员账号已创建' : '注册成功')
     router.replace('/articles')
   } finally {
     loading.value = false
   }
 }
 </script>
+
+<style scoped>
+.reg__role {
+  /* 单选组自带一点左边距，和上面两个输入框的左边缘对不齐；
+     这里把元素内的第一项推回 0，视觉上三个控件一条竖线。 */
+  margin-bottom: 4px;
+}
+
+.reg__hint {
+  margin: -8px 0 16px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--fs-text-3);
+}
+</style>

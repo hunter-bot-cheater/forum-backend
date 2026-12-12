@@ -8,11 +8,17 @@ import (
 	"forum-backend/pkg/response"
 )
 
-// AdminChecker 把配置里的白名单转成一个判定函数，构造时建一次 map。
+// AdminChecker 把一份用户 id 白名单转成判定函数，构造时建一次 map。
 //
-// 单独抽出来是因为判定不止中间件要用：/users/me 也要告诉前端「当前登录者
-// 是不是管理员」，前端据此决定菜单里要不要出现管理后台的入口。
-// 两边各写一份名单遍历迟早会走偏（比如一边忘了跳过 0），共用这一个函数就不会。
+// 现在线上用的是 user.AdminSet（白名单 + 库里 role=admin 的账号），
+// 这个函数保留下来是因为它有两个仍然成立的用途：
+//   - 单元测试里造一个「只有 3 号是管理员」的判定，不必连库；
+//   - 部署方想临时只放行某几个人时，它就是那份最小实现。
+//
+// 单独抽成函数而不是中间件内部自己建 map，是因为判定不止中间件要用：
+// /users/me 也要告诉前端「当前登录者是不是管理员」，
+// 前端据此决定菜单里要不要出现管理后台的入口。两边共用同一个判定函数，
+// 才不会出现「菜单里有入口、点进去 403」。
 func AdminChecker(adminIDs []uint) func(uint) bool {
 	allowed := make(map[uint]struct{}, len(adminIDs))
 	for _, id := range adminIDs {
@@ -28,17 +34,15 @@ func AdminChecker(adminIDs []uint) func(uint) bool {
 	}
 }
 
-// RequireAdmin 只放行配置里的管理员，必须挂在 JWTAuth 之后。
+// RequireAdmin 只放行判定函数认为是管理员的人，必须挂在 JWTAuth 之后。
 //
 // 它读的是 JWTAuth 写进 context 的 user id，所以顺序不能反：
 // 挂在前面时谁都会拿到 0，结果是所有人都被拒，看起来像「管理员也进不去」。
 //
-// 判定逻辑在 AdminChecker 里，每次请求只做一次哈希查找：
-// 名单通常只有几个人，用切片逐个比对也能跑，但这是热路径上的接口，
-// 没有理由为省一行代码让它线性扫描。
-func RequireAdmin(adminIDs []uint) gin.HandlerFunc {
-	isAdmin := AdminChecker(adminIDs)
-
+// 参数是一个判定函数而不是白名单切片：管理员的来源有两个
+// （配置白名单与库里 role=admin 的账号），中间件不该知道它们各自怎么存。
+// 判定本身是一次哈希查找，热路径上没有额外开销。
+func RequireAdmin(isAdmin func(uint) bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID := c.GetUint(userIDKey)
 		if !isAdmin(userID) {

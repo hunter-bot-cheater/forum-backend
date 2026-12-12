@@ -52,12 +52,21 @@ func NewUserHandler(svc *UserService, sessionSvc *session.Service, guard *LoginG
 	return &UserHandler{svc: svc, session: sessionSvc, guard: guard, follow: followStats, isAdmin: isAdmin}
 }
 
-// registerReq 是注册与登录共用的请求体。两个接口要的字段完全一样，就共用一个结构体。
+// registerReq 是注册与登录共用的请求体。
 // binding 标签交给 Gin 做最基础的校验：字段缺失或空字符串时 ShouldBindJSON 直接返回错误。
 // 长度和字符集的细化校验在 service 里做，两处职责不重叠。
+//
+// Role 与 AdminToken 只有注册会用，登录时 ShouldBindJSON 会忽略它们：
+// 多带两个字段不会让登录失败，少带也不会。分成两个结构体会让「用户名密码」
+// 这份共同的形状写两遍，改一处忘一处就是一次不一致。
 type registerReq struct {
 	Username string `json:"username" binding:"required"`
 	Password string `json:"password" binding:"required"`
+	// Role 为空或 user 表示普通注册；admin 需要配合 AdminToken。
+	Role string `json:"role"`
+	// AdminToken 是管理员注册口令，只在 Role=admin 时读取。
+	// 它不进日志：handler 不打印请求体，service 的错误信息里也不带它。
+	AdminToken string `json:"admin_token"`
 }
 
 // Register godoc
@@ -65,7 +74,7 @@ type registerReq struct {
 // @Tags         users
 // @Accept       json
 // @Produce      json
-// @Param        body body user.registerReq true "用户名与密码"
+// @Param        body body user.registerReq true "用户名、密码；role=admin 时还要 admin_token"
 // @Success      200  {object}  httputil.SwaggerEnvelope{data=user.userResp}
 // @Failure      400  {string}  string    "请求体格式不正确"
 // @Failure      409  {string}  string    "用户名已存在"
@@ -81,15 +90,22 @@ func (h *UserHandler) Register(c *gin.Context) {
 		return
 	}
 
-	user, err := h.svc.Register(c.Request.Context(), req.Username, req.Password)
+	// 两个结构体字段同名同序，直接转换；逐字段重抄一遍只会多一处漏改。
+	user, err := h.svc.Register(c.Request.Context(), RegisterInput(req))
 	if err != nil {
-		// 按错误类型分别映射成 400 / 409 / 500。
-		// 只有最后一个分支才记日志：前两种是用户输入问题，属于预期内。
+		// 按错误类型分别映射成 400 / 409 / 403 / 500。
+		// 只有最后一个分支才记日志：前几种是用户输入问题，属于预期内。
 		switch {
 		case errors.Is(err, domain.ErrInvalidInput):
 			response.Error(c, http.StatusBadRequest, "用户名或密码格式不符合要求")
 		case errors.Is(err, domain.ErrUserNameTaken):
 			response.Error(c, http.StatusConflict, "用户名已被使用")
+		case errors.Is(err, ErrBadAdminToken):
+			// 403 而不是 401：这不是「你没登录」，是「你没有这个口令」。
+			// 401 会让前端把它当成登录态失效，跳去登录页。
+			response.ErrorWithCode(c, http.StatusForbidden, response.ErrCodeForbidden, "管理员口令不正确")
+		case errors.Is(err, ErrAdminRegisterClosed):
+			response.ErrorWithCode(c, http.StatusForbidden, response.ErrCodeForbidden, "本站没有开放管理员口令注册")
 		default:
 			httputil.LogRequestError(c, "register", err)
 			// 详细数据库错误留在服务端日志，客户端只收到通用提示。
@@ -106,7 +122,7 @@ func (h *UserHandler) Register(c *gin.Context) {
 // @Tags         users
 // @Accept       json
 // @Produce      json
-// @Param        body body user.registerReq true "用户名与密码"
+// @Param        body body user.registerReq true "用户名、密码；role=admin 时还要 admin_token"
 // @Success      200  {object}  httputil.SwaggerEnvelope{data=user.loginResp}
 // @Failure      401  {string}  string    "凭据错误"
 // @Router       /login [post]

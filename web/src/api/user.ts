@@ -71,7 +71,19 @@ export function getMe() {
   return request<MeResp>({ url: '/users/me', method: 'get' })
 }
 
-export function register(data: { username: string; password: string }) {
+// RegisterPayload 是注册请求体。
+//
+// role 为空或 "user" 是普通注册；传 "admin" 时必须同时给出 admin_token，
+// 否则后端回 403（「口令不正确」与「本站没开这条通道」各有文案）。
+// 前端不做口令校验：口令只存在服务器配置里，前端能验的一定是假的。
+export interface RegisterPayload {
+  username: string
+  password: string
+  role?: 'user' | 'admin'
+  admin_token?: string
+}
+
+export function register(data: RegisterPayload) {
   return request<UserResp>({ url: '/register', method: 'post', data })
 }
 

@@ -7,6 +7,7 @@ import {
   getMe,
   type LoginResp,
   type MeResp,
+  type RegisterPayload,
 } from '@/api/user'
 import {
   getToken,
@@ -119,9 +120,16 @@ export const useUserStore = defineStore('user', () => {
   }
 
   // 注册接口不自动登录，所以注册完自己再调一次登录拿到 token。
-  async function register(data: { username: string; password: string }) {
-    await registerApi(data)
-    return login(data)
+  //
+  // 管理员口令只作为注册请求的一个字段带上，不落任何本地存储：
+  // 它验证完就没用了，留在 localStorage 里等于给下一个用这台机器的人。
+  async function register(data: RegisterPayload) {
+    await registerApi({
+      username: data.username,
+      password: data.password,
+      ...(data.role === 'admin' ? { role: 'admin' as const, admin_token: data.admin_token } : {}),
+    })
+    return login({ username: data.username, password: data.password })
   }
 
   // resetToken 只做本地清理，不发任何请求。

@@ -332,3 +332,58 @@ func TestLoadLogFileFromYAMLAndEnv(t *testing.T) {
 		t.Fatalf("LOG_FILE_PATH 没覆盖成功: %s", cfg.Log.File.Path)
 	}
 }
+
+// TestLoadAdminRegisterToken 管理员注册口令：默认关闭、能配、太短直接拒绝启动。
+func TestLoadAdminRegisterToken(t *testing.T) {
+	// 不写这一项时是空字符串，也就是关闭。
+	useTestConfig(t, testYAML)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Admin.RegisterToken != "" {
+		t.Errorf("register_token 默认应当是空，实际 %q", cfg.Admin.RegisterToken)
+	}
+
+	// 够长的口令能读进来。
+	const ok = "k3J9xQ2mZp7LwR4t"
+	useTestConfig(t, testYAML+`
+admin:
+  user_ids: []
+  register_token: "`+ok+`"
+`)
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Admin.RegisterToken != ok {
+		t.Errorf("register_token = %q, want %q", cfg.Admin.RegisterToken, ok)
+	}
+
+	// 短口令等价于「可以被逐位试出来」，必须拒绝启动而不是打一条 warn。
+	for _, short := range []string{"a", "123456789012345"} {
+		useTestConfig(t, testYAML+`
+admin:
+  register_token: "`+short+`"
+`)
+		if _, err := Load(); err == nil {
+			t.Errorf("口令 %q 太短，应当拒绝启动", short)
+		}
+	}
+}
+
+// TestAdminRegisterTokenEnvOverride 口令可以用环境变量传，
+// 这样容器里不必把它写进镜像内的配置文件。
+func TestAdminRegisterTokenEnvOverride(t *testing.T) {
+	useTestConfig(t, testYAML)
+	const envToken = "envAdminToken16chars"
+	t.Setenv("ADMIN_REGISTER_TOKEN", envToken)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Admin.RegisterToken != envToken {
+		t.Errorf("register_token = %q, want %q", cfg.Admin.RegisterToken, envToken)
+	}
+}

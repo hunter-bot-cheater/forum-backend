@@ -66,7 +66,10 @@ metrics:
   token: ""
 
 admin:
+  # 管理员白名单（users.id）。留空表示只靠下面的口令注册。
   user_ids: []
+  # 管理员注册口令：至少 16 个字符，留空 = 关闭这条通道。
+  register_token: ""
 
 llm:
   enabled: false
@@ -74,3 +77,11 @@ llm:
   model: "glm-4-flash"
   api_key: ""
   timeout_seconds: 8
+
+# 资料板块。目录同样是容器内的 /app/storage（compose 挂到宿主机 ./storage）。
+# 容器里 Nginx 与 Go 在同一套 compose 里，下载同样走 X-Accel-Redirect。
+resource:
+  dir: storage
+  max_bytes: 31457280
+  user_quota_bytes: 314572800
+  accel_prefix: "/_files"

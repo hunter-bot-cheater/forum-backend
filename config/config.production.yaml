@@ -102,4 +102,18 @@ metrics:
 # 管理类接口的白名单（POST /api/floor-events 等）。
 # 填 users 表的自增 id，留空表示没人能调。
 admin:
+  # 管理员白名单（users.id）。留空表示只靠下面的口令注册。
   user_ids: []
+  # 管理员注册口令：至少 16 个字符，留空 = 关闭这条通道。
+  register_token: ""
+
+# 资料板块（课件、试卷、实验报告）。落盘目录是容器里的 /app/storage，
+# 由 docker-compose.prod.yml 挂到宿主机 ./storage——重建镜像不会把资料带走。
+# 下载交给 Nginx：Go 只回 X-Accel-Redirect: /_files/2026/12/xxx.pdf，
+# locations.conf 里对应的 location /_files/ 是 internal，外部直接请求是 404。
+# 这样 30 MB 的文件不占后端连接，也不经过 Go 的堆内存。
+resource:
+  dir: storage
+  max_bytes: 31457280
+  user_quota_bytes: 314572800
+  accel_prefix: "/_files"

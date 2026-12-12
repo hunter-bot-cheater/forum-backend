@@ -29,7 +29,26 @@ type User struct {
 	BannedUntil *time.Time `json:"banned_until,omitempty"`
 	// BanReason 只给管理员看，对外一律不返回：写清「因恶意刷屏封 7 天」这类内部判断，
 	// 暴露给本人只会引发争论，而处置依据应该在举报记录里查。
-	BanReason string    `gorm:"size:200;not null;default:''" json:"-"`
+	BanReason string `gorm:"size:200;not null;default:''" json:"-"`
+
+	// Role 决定这个人是不是管理员。取值只有 RoleUser / RoleAdmin 两个，
+	// 存字符串而不是布尔：以后要加「审核员」这类只能看举报、不能改公告的角色时，
+	// 加一个取值就行，不用再迁一次列。
+	//
+	// 默认 'user' 而不是空串：存量行与所有「直接用 GORM 建一行」的测试数据
+	// 都会落到默认值上，判断时不必到处写 `role == "admin" || role == ""`。
+	//
+	// json:"-" 是因为对外只暴露 is_admin 这一个布尔（见 user 包的 DTO）：
+	// 角色列表是内部概念，客户端拿它拼不出任何它能做的事。
+	Role string `gorm:"size:16;not null;default:'user'" json:"-"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// 用户角色的取值。写成常量是为了让「拼错了字符串」在编译期变成一次搜不到引用，
+// 而不是运行时悄悄写进一个谁也认不出的值。
+const (
+	RoleUser  = "user"
+	RoleAdmin = "admin"
+)

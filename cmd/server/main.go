@@ -142,6 +142,7 @@ func main() {
 		Admin:          cfg.Admin,
 		LLM:            cfg.LLM,
 		Upload:         cfg.Upload,
+		Resource:       cfg.Resource,
 		Pool:           poolManager,
 		Ddz:            ddzManager,
 	})
