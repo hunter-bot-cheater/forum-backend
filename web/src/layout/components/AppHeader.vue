@@ -48,11 +48,11 @@
         </router-link>
 
         <!-- 公告常驻而不是只弹一次：新来的人看过弹窗，过两天想再看「怎么发文章、
-             有问题找谁」时，需要一个随时能点开的地方。有未读的新版本时右上角点一个点。 -->
+             有问题找谁」时，需要一个随时能点开的地方。
+             不放小红点：公告每趟到访都会自动弹一次，看过之后再点图标是「我想再看看」，
+             再标一个未读点只会让顶栏一直挂着红点。 -->
         <button class="hdr__icon hdr__icon--btn" title="公告" @click="openAnnouncement">
-          <el-badge is-dot :hidden="!announcement.hasUnseen">
-            <el-icon :size="20"><Promotion /></el-icon>
-          </el-badge>
+          <el-icon :size="20"><Promotion /></el-icon>
         </button>
 
         <router-link to="/notifications" class="hdr__icon" title="通知">
@@ -93,6 +93,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/modules/user'
 import { useImStore } from '@/store/modules/im'
@@ -206,10 +207,13 @@ function goWrite() {
 }
 
 // 点公告图标：数据还没拉过（比如首页渲染失败）时先补拉一次再开窗。
-// open() 内部已经处理了「没有公告」的情况——那种时候点了不会有反应，
-// 因为根本没有内容可看，弹一个空框只会让人以为坏了。
-function openAnnouncement() {
-  void announcement.open()
+// 没有公告时明确说一句，而不是点了没反应——按钮点了没动静是最难判断的一种状态，
+// 用户只会以为功能坏了。
+async function openAnnouncement() {
+  const data = await announcement.open()
+  if (!data) {
+    ElMessage.info('还没有发布公告')
+  }
 }
 
 // 未登录时顶栏只有一个登录入口。带上当前地址，登录完回到原页面，

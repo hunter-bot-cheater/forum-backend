@@ -27,7 +27,6 @@
     </div>
 
     <template #footer>
-      <span class="anc__foot-hint">看完可以点顶栏的喇叭图标再打开</span>
       <el-button type="primary" @click="store.close()">知道了</el-button>
     </template>
   </el-dialog>
@@ -133,20 +132,5 @@ function onVisible(value: boolean) {
   color: var(--fs-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.anc__foot-hint {
-  float: left;
-  line-height: 32px;
-  font-size: 12px;
-  color: var(--fs-text-3);
-}
-
-/* 手机上去掉那句提示：一行字加一个按钮在 390px 上会挤成两行，
-   而这句话本身不是必须看的。 */
-@media (max-width: 480px) {
-  .anc__foot-hint {
-    display: none;
-  }
 }
 </style>

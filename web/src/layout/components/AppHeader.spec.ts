@@ -29,7 +29,10 @@ vi.mock('@/store/modules/notification', () => ({
 // 公告 store 也换成替身。不 mock 的话它会真的去 new 一个 pinia store，
 // 而这里没有装 pinia——整份用例全量跑时能过（前面的文件恰好激活过 pinia），
 // 单独跑这个文件就四条全红。测试之间不该有这种隐式依赖。
-const announcementState = { hasUnseen: false, open: vi.fn() }
+const announcementState = {
+  // open() 现在返回「当前公告」，返回 null 时顶栏会提示「还没有发布公告」。
+  open: vi.fn<() => Promise<{ title: string } | null>>(),
+}
 
 vi.mock('@/store/modules/announcement', () => ({
   useAnnouncementStore: () => announcementState,
@@ -75,6 +78,8 @@ beforeEach(() => {
   userState.userId = 0
   userState.isAdmin = false
   push.mockReset()
+  announcementState.open.mockReset()
+  announcementState.open.mockResolvedValue({ title: '公告' })
 })
 
 describe('顶栏用户区', () => {
@@ -139,5 +144,17 @@ describe('主导航', () => {
     const active = wrapper.findAll('.hdr__link.is-active')
     expect(active.length).toBe(1)
     expect(active[0].text()).toBe('热榜')
+  })
+})
+
+describe('公告入口', () => {
+  // 回归用例：以前点喇叭图标完全没有反应（既没弹窗也没提示），
+  // 用户只能判断成「功能坏了」。现在 open() 返回当前公告，没内容时顶栏给一句提示。
+  it('点喇叭图标会去打开公告', async () => {
+    const wrapper = mountHeader()
+
+    await wrapper.find('.hdr__icon--btn').trigger('click')
+
+    expect(announcementState.open).toHaveBeenCalledTimes(1)
   })
 })

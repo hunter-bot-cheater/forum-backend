@@ -28,22 +28,38 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import InviteRequest from '@/components/pool/InviteRequest.vue'
 import DdzInviteToast from '@/components/ddz/DdzInviteToast.vue'
 import AnnouncementDialog from '@/components/AnnouncementDialog.vue'
 import { useAnnouncementStore } from '@/store/modules/announcement'
+import { useUserStore } from '@/store/modules/user'
 
 const route = useRoute()
 const announcement = useAnnouncementStore()
+const user = useUserStore()
 
 // 进站拉一次公告。放在根组件而不是首页：
 // 直接打开 /login、/register、分享出来的文章链接都能看到，不必非要先走到列表页。
-// 只在整页加载时触发一次，站内跳转不会反复弹。
+// 每次整页加载（打开、刷新）都算一次新的到访，所以关掉过的记录只在内存里，
+// 刷新之后照样会弹。
 onMounted(() => {
   void announcement.maybeShow()
 })
+
+// 登录成功（含注册后自动登录）也是一次新的到访：再弹一次公告。
+//
+// 只在「游客 → 已登录」的那一下触发：站内换页、请求刷新 token 都不会重弹。
+// 登录页上可能刚把公告关掉，这里必须 force，否则新登录的人第一次进来就看不到。
+watch(
+  () => user.token,
+  (token, previous) => {
+    if (token && !previous) {
+      void announcement.maybeShow(true)
+    }
+  },
+)
 
 // routeKey 只在「同一条路由、不同参数」有意义的那几页给出值。
 // 其它页面返回 undefined，等同不加 key，保持原来的复用行为。
