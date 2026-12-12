@@ -66,12 +66,82 @@ func InitDB(cfg *MySQLConfig) (*gorm.DB, error) {
 // 轻则互相等锁，重则建到一半失败；交给独立的 migrate 命令，
 // 部署流水线里先迁移、成功后再滚动重启服务，顺序就是确定的。
 func Migrate(db *gorm.DB) error {
+	// 先回收过时索引，再让 AutoMigrate 按最新的 tag 重建。
+	// 顺序反过来会留下「旧的删了、新的没建」的窗口。
+	if err := dropSupersededIndexes(db); err != nil {
+		return err
+	}
 	// AutoMigrate 只加表、加列、加索引，不删列也不改类型，所以可以安全重复跑。
 	// 新增模型时要记得补进这个列表，否则表不会建出来。
 	// Tag 与 ArticleTag 有先后依赖：关联表上的外键指向 articles 与 tags，
 	// AutoMigrate 按参数顺序建表，所以 tags 必须排在 article_tags 前面。
 	if err := db.AutoMigrate(&model.User{}, &model.Article{}, &model.Tag{}, &model.ArticleTag{}, &model.ArticleBoard{}, &model.Comment{}, &model.ArticleLike{}, &model.OutboxEvent{}, &model.Notification{}, &model.FloorEvent{}, &model.FloorPrize{}, &model.Follow{}, &model.Conversation{}, &model.Message{}, &model.Report{}, &model.PoolMatch{}, &model.PoolShot{}, &model.PoolRating{}, &model.Board{}, &model.Resource{}, &model.Announcement{}); err != nil {
 		return fmt.Errorf("auto-migrate database: %w", err)
+	}
+	return nil
+}
+
+// dropSupersededIndexes 回收被复合索引取代、或结构已经不对的索引。
+//
+// AutoMigrate 只会加索引，不会删、也不会改：resources 的三条单列索引在改成
+// idx_res_board / idx_res_owner / idx_res_latest 之后就没有额外作用了，
+// 留着只会让每次插入多维护三个 B+Tree。
+//
+// idx_res_owner 还要单独校验列：它的定义从 (user_id, size) 扩到了
+// (user_id, deleted_at, size)，GORM 不会改已有索引，只能发现列不对就删掉重建。
+// 每一步都先查 information_schema，存在才动手，重复执行安全。
+func dropSupersededIndexes(db *gorm.DB) error {
+	stale := []struct{ table, index string }{
+		{"resources", "idx_resources_board_id"},
+		{"resources", "idx_resources_user_id"},
+		{"resources", "idx_resources_deleted_at"},
+	}
+	for _, s := range stale {
+		if err := dropIndexIfExists(db, s.table, s.index); err != nil {
+			return err
+		}
+	}
+
+	// 期望的形状（按 seq_in_index 顺序拼成一行）。
+	want := map[string]string{
+		"idx_res_board":  "board_id,deleted_at",
+		"idx_res_owner":  "user_id,size",
+		"idx_res_latest": "deleted_at",
+	}
+	for index, cols := range want {
+		var got string
+		err := db.Raw(`SELECT COALESCE(GROUP_CONCAT(column_name ORDER BY seq_in_index), '')
+			FROM information_schema.statistics
+			WHERE table_schema = DATABASE() AND table_name = 'resources' AND index_name = ?`,
+			index).Scan(&got).Error
+		if err != nil {
+			return fmt.Errorf("check index resources.%s: %w", index, err)
+		}
+		// 空表示还没建过，交给 AutoMigrate 建；不一致才需要先删。
+		if got == "" || got == cols {
+			continue
+		}
+		if err := dropIndexIfExists(db, "resources", index); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropIndexIfExists 在索引存在时删掉它。
+func dropIndexIfExists(db *gorm.DB, table, index string) error {
+	var exists int64
+	err := db.Raw(`SELECT COUNT(*) FROM information_schema.statistics
+		WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?`,
+		table, index).Scan(&exists).Error
+	if err != nil {
+		return fmt.Errorf("check index %s.%s: %w", table, index, err)
+	}
+	if exists == 0 {
+		return nil
+	}
+	if err := db.Exec(fmt.Sprintf("ALTER TABLE `%s` DROP INDEX `%s`", table, index)).Error; err != nil {
+		return fmt.Errorf("drop index %s.%s: %w", table, index, err)
 	}
 	return nil
 }
