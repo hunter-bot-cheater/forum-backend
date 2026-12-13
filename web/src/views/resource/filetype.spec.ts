@@ -114,6 +114,12 @@ describe('previewKind', () => {
     expect(previewKind('text')).toBe('text')
   })
 
+  it('pending 单独成一档，不能并进 unsupported', () => {
+    // 并进去的后果很具体：老格式上传后立刻显示「浏览器打不开」，
+    // 而实际上服务端正在转，几秒后就能看了。
+    expect(previewKind('pending')).toBe('pending')
+  })
+
   it('其余一律按「下载后查看」处理', () => {
     expect(previewKind('none')).toBe('unsupported')
     expect(previewKind('')).toBe('unsupported')

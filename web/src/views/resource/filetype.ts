@@ -106,22 +106,26 @@ export function extTone(ext: string): 'doc' | 'image' | 'zip' {
 
 // previewKind 把服务端的 preview 字段翻成页面能直接用的几种形态。
 //
-// 服务端给的是 "image" / "pdf" / "office" / "text" / "none"，这里多返回一个
-// "unsupported"：浏览器打不开的格式（zip、xls、老版本 doc/ppt）在页面上要说
-// 「下载后查看」，而不是留一块空白让人以为加载失败。
+// 服务端给的是 "image" / "pdf" / "office" / "text" / "pending" / "none"，
+// 这里多返回一个 "unsupported"：浏览器打不开的格式（zip、xls、
+// 超过转换上限的老版本 doc/ppt）在页面上要说「下载后查看」，
+// 而不是留一块空白让人以为加载失败。
 //
 // office 这一档是「前端解析」：docx-preview / pptx-preview 在浏览器里把文件
 // 拆成 HTML 渲染，还原度是近似的（字体、图表、动画会走样），
-// 但换来的是服务端不需要装 LibreOffice——这台机器只有 2 核 1.7G，
-// 一次转换就能把内存吃干净。写清楚「近似还原」比假装完美更重要。
-export type PreviewKind = 'image' | 'pdf' | 'office' | 'text' | 'unsupported'
+// 换来的是服务端不必为这两种格式做任何转换。
+//
+// pending 是「服务端正在把 .ppt / .doc 转成 PDF」，转换在后台排队跑，
+// 页面拿到这个值就该隔几秒重取一次详情，转换完成会变成 pdf。
+export type PreviewKind = 'image' | 'pdf' | 'office' | 'text' | 'pending' | 'unsupported'
 
 export function previewKind(preview: string): PreviewKind {
   if (
     preview === 'image' ||
     preview === 'pdf' ||
     preview === 'office' ||
-    preview === 'text'
+    preview === 'text' ||
+    preview === 'pending'
   ) {
     return preview
   }

@@ -37,10 +37,21 @@
            先下载再打开要多两步，而这里只是「扫一眼是不是我要的那份」。
            Office 走浏览器内解析（见 components/OfficePreview.vue），
            还原度是近似的，页面里已经写清楚了。
-           其余格式（zip、xls、老版 doc/ppt）浏览器打不开，就给一个明确的说明
-           + 下载按钮，不要留一块空白让人以为加载失败。 -->
+           老格式（.ppt / .doc）由服务端后台转成 PDF 再走下面那条 PDF 分支，
+           转的过程中显示 pending 状态并自动轮询。
+           其余格式（zip、xls、超过转换上限的老文件）浏览器打不开，
+           就给一个明确的说明 + 下载按钮，不要留一块空白让人以为加载失败。 -->
       <el-card shadow="never" class="item__viewer" :body-style="{ padding: '0' }">
-        <div v-if="kind === 'image'" class="item__image">
+        <div v-if="kind === 'pending'" class="item__pending">
+          <div class="item__pending-bar"><span /></div>
+          <p class="item__pending-title">正在转成可预览的格式</p>
+          <p class="item__pending-hint">
+            .ppt / .doc 会在服务器上转一份 PDF，通常几秒到十几秒。转好后这一页自动刷新。
+          </p>
+          <p class="item__pending-hint">等不及可以先点右上角「下载」拿原文件。</p>
+        </div>
+
+        <div v-else-if="kind === 'image'" class="item__image">
           <img :src="fileURL" :alt="item.title" />
         </div>
 
@@ -78,7 +89,7 @@
           </template>
         </div>
 
-        <el-empty v-else class="item__unsupported" :image-size="80" description="这个格式浏览器打不开，下载后查看">
+        <el-empty v-else class="item__unsupported" :image-size="80" :description="unsupportedHint">
           <el-button type="primary" :icon="Download" @click="download">下载文件</el-button>
         </el-empty>
       </el-card>
@@ -100,6 +111,7 @@ import {
   getBoard,
   getResource,
   resourceFileUrl,
+  resourcePreviewUrl,
   type Board,
   type Resource,
 } from '@/api/resource'
@@ -121,9 +133,19 @@ const loading = ref(false)
 
 const itemID = computed(() => Number(props.id))
 const kind = computed(() => previewKind(item.value?.preview ?? 'none'))
-// 预览用直链，不带 dl：带 dl 会让服务端回 attachment，
-// iframe 与 img 拿到 attachment 响应会直接触发下载，页面上什么都不显示。
-const fileURL = computed(() => (item.value ? resourceFileUrl(item.value.id) : ''))
+// 老格式落到 unsupported，说明转换失败或超过体积上限，提示要说准：
+// 「浏览器打不开」对 .ppt 是误导，它本来能转，只是这次没转成。
+const unsupportedHint = computed(() => {
+  const ext = item.value?.ext ?? ''
+  if (ext === '.ppt' || ext === '.doc') {
+    return '这份文件没能转成预览版，下载后用 Office 或 WPS 打开'
+  }
+  return '这个格式浏览器打不开，下载后查看'
+})
+// 预览统一走 /preview：老格式转好的会读派生 PDF，其余格式服务端会回原件。
+// 不在这里判断「该读哪一份」，那份逻辑只该有一份，放在服务端。
+// 也不能带 dl 参数：带了响应就是 attachment，iframe 与 img 会直接触发下载。
+const fileURL = computed(() => (item.value ? resourcePreviewUrl(item.value.id) : ''))
 
 // 纯文本（txt / md）单独走一条：这两种文件不该为了「看一眼」触发下载。
 // 200k 字符是显示上限——一份 30MB 的 txt 会把 <pre> 撑成一万多屏，
@@ -159,6 +181,56 @@ async function loadText() {
     }
     textState.value = 'error'
   }
+}
+
+// 老格式（.ppt / .doc）上传后由服务端后台排队转 PDF，页面拿到 pending 就轮询。
+//
+// 3 秒一次、最多 40 次（约两分钟）：实测一份 582 KB 的 ppt 转 2 秒、
+// 7 MB 的转 8 秒，正常情况几轮就有了；两分钟还没好，多半是排在队列后面，
+// 这时候继续轮询只是白耗请求，直接停在 pending 让人下载更实在。
+const PREVIEW_POLL_MS = 3000
+const PREVIEW_POLL_MAX = 40
+let pollTimer: number | null = null
+let pollCount = 0
+
+// stopPoll 清掉待执行的轮询。切资料、离开页面时必须调，否则会一直打接口。
+function stopPoll() {
+  if (pollTimer !== null) {
+    window.clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+
+// schedulePoll 按当前状态决定要不要排下一次。
+// 只有 kind 还是 pending 才继续；转好了或转失败，kind 会变成别的值。
+function schedulePoll() {
+  if (pollTimer !== null || pollCount >= PREVIEW_POLL_MAX) {
+    return
+  }
+  if (kind.value !== 'pending') {
+    return
+  }
+  pollTimer = window.setTimeout(() => {
+    pollTimer = null
+    pollCount += 1
+    if (!item.value) {
+      return
+    }
+    void refreshPreview()
+  }, PREVIEW_POLL_MS)
+}
+
+// refreshPreview 重取一次详情，只为了看 preview 字段变没变。
+async function refreshPreview() {
+  if (!item.value) {
+    return
+  }
+  try {
+    item.value = await getResource(item.value.id)
+  } catch {
+    // 网络抖一下不该终止轮询，下一轮继续。
+  }
+  schedulePoll()
 }
 
 const canDelete = computed(() => {
@@ -197,6 +269,9 @@ async function load() {
   }
   // 文本预览要再拉一次文件内容，跟着详情一起触发，但它失败不影响整页。
   void loadText()
+  // 换了一条资料就重新计数：上一条等了多少轮与这一条无关。
+  pollCount = 0
+  schedulePoll()
 }
 
 function download() {
@@ -237,6 +312,7 @@ async function remove() {
 watch(
   () => props.id,
   () => {
+    stopPoll()
     item.value = null
     board.value = null
     void load()
@@ -249,6 +325,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   textController?.abort()
+  stopPoll()
 })
 </script>
 
@@ -357,6 +434,58 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: var(--fs-radius-lg);
   overflow: hidden;
+}
+
+/* 转换中的占位。不做百分比进度条：LibreOffice 不汇报进度，
+   编一个假的百分比比一条来回跑的脉冲更容易让人以为卡死了。 */
+.item__pending {
+  padding: 52px 24px;
+  text-align: center;
+  background: var(--fs-surface-hover);
+}
+
+.item__pending-bar {
+  position: relative;
+  width: 160px;
+  height: 4px;
+  margin: 0 auto 18px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--fs-line-soft);
+}
+
+.item__pending-bar span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--fs-primary);
+  animation: item-pending 1.2s ease-in-out infinite;
+}
+
+@keyframes item-pending {
+  from {
+    left: -40%;
+  }
+
+  to {
+    left: 100%;
+  }
+}
+
+.item__pending-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fs-text-1);
+}
+
+.item__pending-hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--fs-text-3);
 }
 
 .item__image {

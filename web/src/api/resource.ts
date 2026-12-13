@@ -153,6 +153,15 @@ export function resourceFileUrl(id: number, download = false): string {
   return download ? url + '?dl=1' : url
 }
 
+// resourcePreviewUrl 拼出页内预览要读的地址。
+//
+// 和 file 分开是因为老格式（.ppt / .doc）有两份文件：
+// 原件用来下载，后台转出来的 PDF 用来在页面里看。
+// 服务端按记录自己选，前端不用判断格式。
+export function resourcePreviewUrl(id: number): string {
+  return apiBase + '/resources/' + String(id) + '/preview'
+}
+
 // uploadResource 上传一个文件到指定板块。
 //
 // 不要把 Content-Type 写死成 multipart/form-data：boundary 是浏览器现生成的，
