@@ -21,45 +21,58 @@
        包括不套 Layout 的牌桌与回放页。 -->
   <DdzInviteToast />
 
-  <!-- 公告弹窗挂在根上：进来的人可能落在登录页、注册页（这两页不套 Layout），
-       而「先看清这里的规矩」正是注册之前该做的事。
-       拉取与「要不要弹」由 store 判：这个账号一小时内点过「知道了」就不再自动弹，
-       想再看随时点顶栏的喇叭图标。 -->
+  <!-- 公告弹窗挂在根上：进来的人可能落在分享出来的文章链接、板块页，
+       这些页面不套 Layout，挂在首页里就弹不出来。
+       但登录页与注册页不弹：还没进站就先拦一层公告，是注册流程里最多余的一步。
+       「要不要弹」由下面这段 watch 判：已登录、不在登录注册页、这个账号一小时内
+       没点过「知道了」。想再看随时点顶栏的喇叭图标。 -->
   <AnnouncementDialog />
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import InviteRequest from '@/components/pool/InviteRequest.vue'
 import DdzInviteToast from '@/components/ddz/DdzInviteToast.vue'
 import AnnouncementDialog from '@/components/AnnouncementDialog.vue'
 import { useAnnouncementStore } from '@/store/modules/announcement'
 import { useUserStore } from '@/store/modules/user'
+import { AUTH_ROUTE_NAMES, shouldAutoShowAnnouncement } from '@/utils/announcementGate'
 
 const route = useRoute()
 const announcement = useAnnouncementStore()
 const user = useUserStore()
 
-// 进站拉一次公告。放在根组件而不是首页：
-// 直接打开 /login、/register、分享出来的文章链接都能看到，不必非要先走到列表页。
-// 要不要弹由 store 判断：这个账号一小时内点过「知道了」就安静，否则弹。
-onMounted(() => {
-  void announcement.maybeShow()
-})
+// 登录页与注册页不弹公告：人还没进站，先挡一层公告是注册流程里最没用的一步，
+// 而且这两页本来就不套 Layout，弹出来还会盖住表单。
+// 判断本身在 utils/announcementGate.ts，那边有单测。
+function shouldAutoShow(): boolean {
+  return shouldAutoShowAnnouncement({ token: user.token, routeName: route.name })
+}
 
-// 登录成功（含注册后自动登录）重拉一次公告：
-// 管理员可能在你登录前刚改过它，手上那份旧数据不该继续用。
+// 三个时机都要照顾到，所以看的是「token + 当前路由」这一对值：
 //
-// 只重新拉，不强制弹：点过「知道了」的账号在一小时内刷新、重登都不该再被拦一次。
-// 换了账号则照弹——免打扰记录是按账号存的。
+//  1. 已登录用户刷新/直接打开任意页面 → immediate 这一次；
+//  2. 刚登录成功 → token 从空变成有值，但那一刻路由可能还在 /login，
+//     等 router 跳完、name 变了再弹；
+//  3. 换了账号登录 → token 变了，免打扰是按账号存的，新号该重新弹。
+//
+// 退出登录（token 变空）不弹。
 watch(
-  () => user.token,
-  (token, previous) => {
-    if (token && !previous) {
+  () => ({ token: user.token, name: route.name }),
+  (cur, prev) => {
+    if (!shouldAutoShow()) {
+      return
+    }
+    const switchedAccount = cur.token !== prev?.token
+    const leftAuthPage = prev !== undefined && AUTH_ROUTE_NAMES.has(String(prev.name))
+    // 名字从空变成有值，说明首条路由刚落定，这一次也算「进站」。
+    const routeJustResolved = prev === undefined || prev.name === undefined
+    if (routeJustResolved || switchedAccount || leftAuthPage) {
       void announcement.maybeShow(true)
     }
   },
+  { immediate: true },
 )
 
 // routeKey 只在「同一条路由、不同参数」有意义的那几页给出值。
