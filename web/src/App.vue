@@ -27,6 +27,10 @@
        「要不要弹」由下面这段 watch 判：已登录、不在登录注册页、这个账号一小时内
        没点过「知道了」。想再看随时点顶栏的喇叭图标。 -->
   <AnnouncementDialog />
+
+  <!-- 发版提示挂在根上：任何一页都可能是「发版前就开着的那一页」。
+       没有它的话，新功能上线后用户看到的还是旧界面，只会觉得「没生效」。 -->
+  <UpdateNotice />
 </template>
 
 <script setup lang="ts">
@@ -35,6 +39,7 @@ import { useRoute } from 'vue-router'
 import InviteRequest from '@/components/pool/InviteRequest.vue'
 import DdzInviteToast from '@/components/ddz/DdzInviteToast.vue'
 import AnnouncementDialog from '@/components/AnnouncementDialog.vue'
+import UpdateNotice from '@/components/UpdateNotice.vue'
 import { useAnnouncementStore } from '@/store/modules/announcement'
 import { useUserStore } from '@/store/modules/user'
 import { AUTH_ROUTE_NAMES, shouldAutoShowAnnouncement } from '@/utils/announcementGate'
