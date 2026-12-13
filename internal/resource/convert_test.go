@@ -3,11 +3,16 @@ package resource
 import (
 	"bytes"
 	"context"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"forum-backend/internal/model"
+	"forum-backend/internal/testutil"
+	"forum-backend/internal/user"
 )
 
 // TestPreviewOf 钉住「按转换状态给出预览类型」这条规则。
@@ -135,6 +140,39 @@ func TestFindPDF(t *testing.T) {
 	}
 	if filepath.Base(got) != "deck.PDF" {
 		t.Fatalf("找到的是 %s", got)
+	}
+}
+
+// TestNewServiceMakesDirAbsolute 钉住「根目录必须是绝对路径」这一条。
+//
+// 起因是一次真实的线上故障：配置里写的是 storage，落盘正常，
+// 但转换时拼出的 -env:UserInstallation=file://storage/... 被 LibreOffice
+// 当成「主机名 storage、路径为空」，soffice 卡住不动，CPU 时间为 0，
+// 上传的那份资料永远停在 pending。
+func TestNewServiceMakesDirAbsolute(t *testing.T) {
+	f := testutil.NewFixture(t)
+	svc, err := NewService(f.DB(), user.NewUserService(f.DB()), Config{Dir: "storage"})
+	if err != nil {
+		t.Fatalf("建 service 失败: %v", err)
+	}
+	if !filepath.IsAbs(svc.dir) {
+		t.Fatalf("dir 必须是绝对路径，实际 %q", svc.dir)
+	}
+	// 顺手确认转换命令里的 profile 会拼成合法 URI。
+	// 手写 "file://" + 路径有两个坑：相对路径会变成「主机名=storage、路径为空」；
+	// Windows 的反斜杠会被转义成 %5C。两者都会让 soffice 直接起不来。
+	profile := filepath.Join(svc.dir, ".convert-x", "profile")
+	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(profile)}).String()
+	if !strings.HasPrefix(uri, "file:") {
+		t.Fatalf("UserInstallation URI 不合法: %s", uri)
+	}
+	if strings.Contains(uri, "%5C") {
+		t.Fatalf("URI 里不该出现反斜杠: %s", uri)
+	}
+	// 生产在 Linux，路径以 / 开头，必然是三斜杠形式。本机跑测试时路径是 D:\，
+	// url.URL 在 Windows 上的输出形式不同，这一条只在非 Windows 上断言。
+	if runtime.GOOS != "windows" && !strings.HasPrefix(uri, "file:///") {
+		t.Fatalf("UserInstallation URI 不合法: %s", uri)
 	}
 }
 

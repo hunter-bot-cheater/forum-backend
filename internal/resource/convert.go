@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -155,10 +156,16 @@ func (s *Service) convertOne(job convertJob) (string, error) {
 	// -env:UserInstallation 指定独立的用户配置目录。
 	// soffice 默认锁 ~/.config/libreoffice，同一个 profile 被两个进程同时用会直接启动失败；
 	// 容器里的 HOME 也未必可写。串行本来不会撞，独立目录顺带解决了权限问题。
+	//
+	// URI 必须用 url.URL 拼，不能手写 "file://" + 路径：
+	// 相对路径会得到 file://storage/...（主机名=storage、路径为空），
+	// soffice 会卡在那里不动，实测进程活着但 CPU 时间为 0。
+	// url.URL 还会补上第三个斜杠并转义空格，正好是 LibreOffice 要的形式。
+	profileURI := (&url.URL{Scheme: "file", Path: filepath.ToSlash(profile)}).String()
 	cmd := exec.CommandContext(ctx, s.convertBin,
 		"--headless",
 		"--norestore",
-		"-env:UserInstallation=file://"+profile,
+		"-env:UserInstallation="+profileURI,
 		"--convert-to", "pdf",
 		"--outdir", out,
 		job.src,

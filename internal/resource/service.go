@@ -158,6 +158,18 @@ func NewService(db *gorm.DB, users *user.UserService, cfg Config) (*Service, err
 	if dir == "" {
 		return nil, errors.New("resource: dir is required")
 	}
+	// 先转成绝对路径再往下走。
+	//
+	// 配置里写的是「storage」这种相对路径，容器的工作目录是 /app，
+	// 落盘本身能跑，但转换那一步会炸：LibreOffice 的 -env:UserInstallation
+	// 要求 file:///<绝对路径>，拼上相对路径会变成 file://storage/...
+	// 也就是「主机名=storage、路径为空」，soffice 会卡在那里不动
+	// （实测进程活着、CPU 时间为 0，一直占着那一次转换的名额）。
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("resource: resolve dir %s: %w", dir, err)
+	}
+	dir = absDir
 	s := &Service{
 		db:              db,
 		users:           users,
