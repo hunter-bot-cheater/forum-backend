@@ -70,11 +70,13 @@ type fileSpec struct {
 	// preview 告诉前端能不能在页面里直接看：
 	// "image" 用 img，"pdf" 用 iframe 内置阅读器，
 	// "office" 交前端解析（docx-preview / pptx-preview），
-	// "text" 按纯文本展示，"none" 只给下载按钮。
+	// "text" 按纯文本展示，"none" 只给下载按钮，
+	// "pending" 表示老格式正在后台转 PDF，转完会变成 "pdf"。
 	//
 	// 这里只声明「这类文件浏览器侧有可能读得动」，真正读不读得动由前端判断：
-	// 加密的 docx、版式过怪的 pptx 会解析失败，那时前端回落到下载，
-	// 服务端不做转换，也就不需要为此背一份 700MB 的 LibreOffice。
+	// 加密的 docx、版式过怪的 pptx 会解析失败，那时前端回落到下载。
+	// .ppt / .doc 这一格写 "none" 只是静态默认值：这两种文件要先经过
+	// 后台转 PDF，最终给前端什么值由 previewOf 按转换结果决定。
 	preview string
 }
 
@@ -122,6 +124,11 @@ type Config struct {
 	// AccelPrefix 非空时下载改由 Nginx 发字节，这里只返回 X-Accel-Redirect。
 	// 例如 /_files，Nginx 侧对应 location /_files/ { internal; alias ...; }。
 	AccelPrefix string
+	// ConvertBin 是 soffice 可执行文件路径，例如 /usr/bin/soffice。
+	// 为空表示不做老格式（.ppt/.doc）转换，这类文件只给下载按钮。
+	ConvertBin string
+	// ConvertMaxBytes 是允许转换的单文件上限，0 表示用默认值 10 MB。
+	ConvertMaxBytes int64
 }
 
 // Service 是资料板块的业务实现。
@@ -134,6 +141,12 @@ type Service struct {
 	accel     string
 	// now 单独抽出来，测试里换成固定时间才能断言日期分目录。
 	now func() time.Time
+
+	// 老格式转换相关的字段见 convert.go。
+	convertBin      string
+	convertMaxBytes int64
+	convertTimeout  time.Duration
+	convertQueue    chan convertJob
 }
 
 // NewService 校验参数并建好根目录。
@@ -146,13 +159,17 @@ func NewService(db *gorm.DB, users *user.UserService, cfg Config) (*Service, err
 		return nil, errors.New("resource: dir is required")
 	}
 	s := &Service{
-		db:        db,
-		users:     users,
-		dir:       dir,
-		maxBytes:  cfg.MaxBytes,
-		userQuota: cfg.UserQuotaBytes,
-		accel:     strings.TrimSuffix(strings.TrimSpace(cfg.AccelPrefix), "/"),
-		now:       time.Now,
+		db:              db,
+		users:           users,
+		dir:             dir,
+		maxBytes:        cfg.MaxBytes,
+		userQuota:       cfg.UserQuotaBytes,
+		accel:           strings.TrimSuffix(strings.TrimSpace(cfg.AccelPrefix), "/"),
+		now:             time.Now,
+		convertBin:      strings.TrimSpace(cfg.ConvertBin),
+		convertMaxBytes: cfg.ConvertMaxBytes,
+		convertTimeout:  defaultConvertTimeout,
+		convertQueue:    make(chan convertJob, convertQueueLen),
 	}
 	if s.maxBytes <= 0 {
 		s.maxBytes = defaultMaxBytes
@@ -160,9 +177,16 @@ func NewService(db *gorm.DB, users *user.UserService, cfg Config) (*Service, err
 	if s.userQuota <= 0 {
 		s.userQuota = defaultUserQuota
 	}
+	if s.convertMaxBytes <= 0 {
+		s.convertMaxBytes = defaultConvertMaxBytes
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("resource: create dir %s: %w", dir, err)
 	}
+	// 转换 worker 与历史补转都放在装配期启动：
+	// 前者必须在上传请求进来之前就绪，后者要能覆盖到发版前已经存在的老文件。
+	s.startConverter()
+	go s.backfillConversions()
 	return s, nil
 }
 
@@ -472,11 +496,30 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*ResourceView, er
 		SHA256:      written.sum,
 		StoragePath: written.rel,
 	}
+	// 老格式先定下预转换状态，随记录一起入库，省掉入库后再 UPDATE 一趟。
+	// 这一步只写状态，真正耗时几秒的转换由后台 worker 异步做，
+	// 上传接口的返回时间不受影响。
+	wantConvert := s.convertBin != "" && needsConvert(ext)
+	if wantConvert {
+		if row.Size > s.convertMaxBytes {
+			// 超过上限，直接标失败，前端显示「下载后查看」。
+			row.PreviewState = previewFailed
+			wantConvert = false
+		} else {
+			row.PreviewState = previewPending
+		}
+	}
 	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
 		// 文件可能是刚创建的，也可能是已存在的同内容文件。
 		// 只删刚创建的那个，重复上传时把别人的文件删掉就出大事了。
 		written.discard()
 		return nil, fmt.Errorf("create resource: %w", err)
+	}
+	// 入队必须在入库之后：队列里带的是自增主键。
+	// 队列满时把状态改成 failed，不让人对着一个永远「转换中」的页面等。
+	if wantConvert && !s.enqueueConvert(row) {
+		s.markPreview(row.ID, previewFailed, "")
+		row.PreviewState = previewFailed
 	}
 
 	views, err := s.resourceViews(ctx, []model.Resource{row}, map[uint]string{board.ID: board.Name})
@@ -520,21 +563,68 @@ func (s *Service) File(ctx context.Context, id uint) (*model.Resource, string, e
 		}
 		return nil, "", fmt.Errorf("load resource: %w", err)
 	}
-	abs := filepath.Join(s.dir, filepath.FromSlash(row.StoragePath))
-	abs, err := filepath.Abs(abs)
+	abs, err := s.resolveStoragePath(row.StoragePath)
 	if err != nil {
-		return nil, "", fmt.Errorf("resolve path: %w", err)
+		return nil, "", err
+	}
+	return &row, abs, nil
+}
+
+// previewTarget 是「页内预览该发哪个文件」的答案。
+type previewTarget struct {
+	// Rel 是相对资源根目录的路径，走 X-Accel 时拼给 Nginx 用。
+	Rel string
+	// Abs 是绝对路径，本机开发时由 Go 直接发字节。
+	Abs string
+	// Mime 是响应的 Content-Type。老格式的转换产物固定 application/pdf，
+	// 不能沿用原件的 mime，否则 iframe 会把它当附件触发下载。
+	Mime string
+	// Filename 是展示用文件名，下载与预览都用用户上传时的原名。
+	Filename string
+}
+
+// PreviewFile 决定页内预览该发哪个文件。
+//
+// 老格式转换成功的读派生 PDF；其余格式没有派生文件，直接回原文件。
+// 这样前端只需要记一个地址，不用自己判断「这份资料该读哪一份」。
+func (s *Service) PreviewFile(ctx context.Context, id uint) (*previewTarget, error) {
+	var row model.Resource
+	if err := s.db.WithContext(ctx).First(&row, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, fmt.Errorf("load resource: %w", err)
+	}
+	target := previewTarget{Rel: row.StoragePath, Mime: row.Mime, Filename: row.Filename}
+	if row.PreviewPath != "" {
+		target.Rel = row.PreviewPath
+		target.Mime = "application/pdf"
+	}
+	abs, err := s.resolveStoragePath(target.Rel)
+	if err != nil {
+		return nil, err
+	}
+	target.Abs = abs
+	return &target, nil
+}
+
+// resolveStoragePath 把库里存的相对路径拼成绝对路径，并确认没有跑出根目录。
+//
+// 路径由服务端生成，理论上不会带 ..；这里再验一次是为了让漏洞只可能来自
+// 代码 bug，而不是数据库里被手工改过的一行。
+func (s *Service) resolveStoragePath(rel string) (string, error) {
+	abs, err := filepath.Abs(filepath.Join(s.dir, filepath.FromSlash(rel)))
+	if err != nil {
+		return "", fmt.Errorf("resolve path: %w", err)
 	}
 	root, err := filepath.Abs(s.dir)
 	if err != nil {
-		return nil, "", fmt.Errorf("resolve root: %w", err)
+		return "", fmt.Errorf("resolve root: %w", err)
 	}
-	// StoragePath 由服务端生成，理论上不会带 ..；这里再验一次是为了让漏洞
-	// 只可能来自代码 bug 而不是数据库里被手工改过的一行。
 	if abs != root && !strings.HasPrefix(abs, root+string(os.PathSeparator)) {
-		return nil, "", domain.ErrNotFound
+		return "", domain.ErrNotFound
 	}
-	return &row, abs, nil
+	return abs, nil
 }
 
 // AccelPrefix 返回 Nginx 内部路径前缀，空字符串表示由 Go 直接发文件。
@@ -627,7 +717,6 @@ func (s *Service) resourceViews(ctx context.Context, rows []model.Resource, boar
 	}
 	out := make([]ResourceView, 0, len(rows))
 	for i := range rows {
-		spec := allowedFiles[rows[i].Ext]
 		out = append(out, ResourceView{
 			ID:            rows[i].ID,
 			BoardID:       rows[i].BoardID,
@@ -640,11 +729,31 @@ func (s *Service) resourceViews(ctx context.Context, rows []model.Resource, boar
 			Size:          rows[i].Size,
 			DownloadCount: rows[i].DownloadCount,
 			Uploader:      toUploader(briefs[rows[i].UserID]),
-			Preview:       spec.preview,
+			Preview:       previewOf(rows[i]),
 			CreatedAt:     rows[i].CreatedAt,
 		})
 	}
 	return out, nil
+}
+
+// previewOf 决定这条资料在页面里能怎么展示。
+//
+// 新格式（pptx / docx / 图片 / PDF / 文本）只看扩展名就够；
+// 老格式（.ppt / .doc）取决于后台转换有没有成，
+// 所以要把 pending / ready / none 三种情况分开告诉前端，
+// 前端才能决定是等一会儿再刷，还是直接给下载按钮。
+func previewOf(row model.Resource) string {
+	if !needsConvert(row.Ext) {
+		return allowedFiles[row.Ext].preview
+	}
+	switch row.PreviewState {
+	case previewReady:
+		return "pdf"
+	case previewPending:
+		return "pending"
+	default:
+		return "none"
+	}
 }
 
 // toUploader 把 user.Brief 转成对外的形状。查不到用户时给一个占位名，

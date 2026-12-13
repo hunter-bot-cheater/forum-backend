@@ -23,12 +23,35 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/forum-server ./cmd/server \
     && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/forum-migrate ./cmd/migrate
 
-FROM alpine:3.20
+FROM debian:bookworm-slim
 
+# 运行镜像从 alpine 换成 debian-slim，只为一件事：LibreOffice。
+# alpine 没有可用的 LibreOffice 包（musl 与 glibc 的差距太大），
+# 而 .ppt / .doc 转 PDF 只能靠它。二进制本身是 CGO_ENABLED=0 静态编译的，
+# 换基础镜像不影响它。
+#
+# 体积账：alpine 约 15 MB，这个镜像约 500 MB，其中 LibreOffice 约 400 MB、
+# 中文字体约 20 MB。磁盘还剩 28 GB，代价可以接受；换来的是老课件能直接看。
+#
+# 只装 impress 与 writer，不装整个 libreoffice 套件：
+# calc（表格）与 base（数据库）用不上，装上只是白白多几百 MB。
+#
+# fonts-wqy-* 不是可选项：不装中文字体时，转出来的中文全是方块。
+# 这一点是实测发现的——第一次在只有英文环境的机器上转换，
+# PDF 里每个汉字都变成了方框。
+#
 # ca-certificates：调大模型接口走 HTTPS，没有根证书会直接握手失败。
 # tzdata：日志与 created_at 都按本地时区渲染，容器默认是 UTC。
-RUN apk add --no-cache ca-certificates tzdata \
-    && adduser -D -u 10001 forum
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        tzdata \
+        libreoffice-impress \
+        libreoffice-writer \
+        fonts-wqy-zenhei \
+        fonts-wqy-microhei \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -r -u 10001 -M -s /usr/sbin/nologin forum
 
 WORKDIR /app
 
@@ -40,10 +63,12 @@ USER forum
 
 EXPOSE 8080
 
-# 配置文件由 CONFIG_PATH 指定，其余敏感项（数据库密码、JWT secret、模型 key）
-# 一律走环境变量覆盖，镜像里不留任何密钥。
+# HOME 指向 /tmp：soffice 启动时会往 HOME 下写缓存，
+# 非 root 用户没有可写的家目录会直接起不来。
+# 转换本身另外用独立的 UserInstallation 目录，两者不冲突。
 ENV CONFIG_PATH=/app/config/config.yaml \
-    GIN_MODE=release
+    GIN_MODE=release \
+    HOME=/tmp
 
 # 迁移不放在启动脚本里：多副本同时起来会并发建表。
 # 首次部署先跑 docker compose run --rm migrate，之后正常启动 api。

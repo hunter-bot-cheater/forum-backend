@@ -2,7 +2,7 @@
 #
 # 与根目录 Dockerfile 的区别只有一个：那边从 golang 镜像开始跑 go build，
 # 这边直接吃 scripts/pack-linux.sh 在本机交叉编译好的二进制。
-# 运行期需要的东西完全一样（ca-certificates、tzdata、非 root 用户）。
+# 运行期需要的东西完全一样（LibreOffice、中文字体、ca-certificates、tzdata、非 root 用户）。
 #
 # 什么时候用它：服务器只有 2 核，拉 golang 镜像加编译要几分钟，内存紧张时
 # 还会被 OOM 杀掉。改成本机编译后，服务器这一步只是拷贝，十几秒结束。
@@ -10,12 +10,32 @@
 # 构建上下文是 .build/api（见 deploy/prod/docker-compose.artifact.yml）。
 # scripts/pack-linux.sh 会把这份文件复制成 .build/api/Dockerfile，
 # 所以下面的 COPY 路径都相对于那个目录，且构建时不需要指定 -f。
-FROM alpine:3.20
+FROM debian:bookworm-slim
 
+# 基础镜像从 alpine 换成 debian-slim，只为一件事：LibreOffice。
+# alpine 没有可用的 LibreOffice 包（musl 与 glibc 差距太大），
+# 而 .ppt / .doc 转 PDF 只能靠它。二进制是 CGO_ENABLED=0 静态编译的，
+# 换基础镜像不影响运行。
+#
+# 体积账：alpine 约 15 MB，这个镜像约 500 MB，其中 LibreOffice 约 400 MB、
+# 中文字体约 20 MB。磁盘还剩 28 GB，代价可以接受。
+#
+# fonts-wqy-* 不是可选项：不装中文字体时，转出来的中文全是方块。
+# 这一点是实测踩到的——第一次在只有英文环境的机器上转换，
+# PDF 里每个汉字都变成了方框。
+#
 # ca-certificates：调大模型接口走 HTTPS，没有根证书会直接握手失败。
 # tzdata：日志与 created_at 都按本地时区渲染，容器默认是 UTC。
-RUN apk add --no-cache ca-certificates tzdata \
-    && adduser -D -u 10001 forum
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        tzdata \
+        libreoffice-impress \
+        libreoffice-writer \
+        fonts-wqy-zenhei \
+        fonts-wqy-microhei \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -r -u 10001 -M -s /usr/sbin/nologin forum
 
 WORKDIR /app
 
@@ -28,12 +48,17 @@ RUN chmod 0755 /app/forum-server /app/forum-migrate
 COPY config/config.yaml /app/config/config.yaml
 
 # 用非 root 跑：容器被拿到 shell 时，攻击者也只能动 /app 下这几个文件。
-# uid 固定 10001，宿主机 uploads/ 的属主要与之对齐，否则写不进头像目录。
+# uid 固定 10001，宿主机 uploads/ 与 storage/ 的属主要与之对齐，
+# 否则写不进头像目录、也传不了资料、更存不下转换产物。
 USER forum
 
 EXPOSE 8080
 
+# HOME 指向 /tmp：soffice 启动时会往 HOME 下写缓存，
+# 非 root 用户没有可写的家目录会直接起不来。
+# 转换本身另外用独立的 UserInstallation 目录，两者不冲突。
 ENV CONFIG_PATH=/app/config/config.yaml \
-    GIN_MODE=release
+    GIN_MODE=release \
+    HOME=/tmp
 
 CMD ["/app/forum-server"]

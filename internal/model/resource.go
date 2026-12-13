@@ -48,6 +48,15 @@ type Resource struct {
 	// 用相对路径而不是绝对路径：换一台机器、换挂载点时，库里的数据不用改。
 	StoragePath string `gorm:"size:255;not null" json:"-"`
 
+	// PreviewPath 是转换产物的相对路径，形如 derived/ab12cd34ef56.pdf。
+	// 只有 .ppt / .doc 需要转换时才有值。产物和原件分开存：
+	// 下载永远给原件，页内预览读这一份，原件一个字节都不动。
+	PreviewPath string `gorm:"size:255;not null;default:''" json:"-"`
+	// PreviewState 是转换进度，取值 pending / ready / failed，空表示不需要转换。
+	// 单独一列而不是从 PreviewPath 反推：前端要区分「还在转」和「转不了」，
+	// 前者会等一会儿再刷，后者直接提示下载。
+	PreviewState string `gorm:"size:16;not null;default:''" json:"-"`
+
 	DownloadCount int64 `gorm:"not null;default:0" json:"download_count"`
 
 	CreatedAt time.Time `json:"created_at"`

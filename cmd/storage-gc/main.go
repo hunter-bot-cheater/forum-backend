@@ -2,14 +2,18 @@
 //
 // 两类文件、两条判定：
 //
-//	storage/  资料原文件，唯一引用是 resources.storage_path（未软删的行）
+//	storage/  资料原文件 + 转换产物，引用是 resources.storage_path 与 resources.preview_path
 //	uploads/  头像，唯一引用是 users.avatar_url（去掉 /uploads/ 前缀后的相对路径）
+//
+// storage 根下有两类文件：按日期分片的原件（2026/12/xxx.ppt）和 derived/ 下的
+// 转换产物（derived/xxx.pdf）。两者都要算进引用集，漏掉后者会让每一次 -delete
+// 都把全部预览文件删光。
 //
 // 判定结果有三种：
 //
 //	orphan   磁盘上有、库里没有任何行引用 → 可回收
 //	missing  库里有、磁盘上没有        → 下载会 404，必须人来看
-//	temp     .upload-* 临时文件且超过时效 → 上次进程被杀留下的半成品，可回收
+//	temp     .upload-* 临时文件、.convert-* 临时目录且超过时效 → 上次进程被杀留下的半成品，可回收
 //
 // 默认只读不改，加 -delete 才真的删。删除有两道保险：
 //
@@ -109,6 +113,17 @@ func run() int {
 		resourceRefs[filepath.ToSlash(p)] = struct{}{}
 	}
 
+	// 转换产物（老格式转出来的 PDF）同样在 storage 根下，也必须进引用集。
+	// 漏掉这一段的后果很具体：每跑一次 -delete，所有预览文件都被当孤儿删光。
+	var previewPaths []string
+	if err := db.Raw("SELECT preview_path FROM resources WHERE deleted_at IS NULL AND preview_path <> ''").Scan(&previewPaths).Error; err != nil {
+		slog.Error("读取转换产物引用失败", "error", err)
+		return 2
+	}
+	for _, p := range previewPaths {
+		resourceRefs[filepath.ToSlash(p)] = struct{}{}
+	}
+
 	avatarRefs := map[string]struct{}{}
 	var urls []string
 	if err := db.Raw("SELECT avatar_url FROM users WHERE avatar_url <> ''").Scan(&urls).Error; err != nil {
@@ -185,18 +200,35 @@ func scan(root string, refs map[string]struct{}, age time.Duration, remove bool)
 			slog.Warn("跳过不可读条目", "path", p, "error", walkErr)
 			return nil
 		}
+		rel, err := filepath.Rel(absRoot, p)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+
 		if d.IsDir() {
+			// 转换过程的临时工作目录（.convert-xxx，里面有 LibreOffice 的
+			// 用户配置和半成品 PDF）。正常路径由 defer RemoveAll 清掉，
+			// 只有进程被强杀时才会留下，所以按修改时间整棵子树回收。
+			if strings.HasPrefix(d.Name(), ".convert-") {
+				if info, err := d.Info(); err == nil && info.ModTime().Before(cutoff) {
+					rep.Temp = append(rep.Temp, item{Path: rel + "/", Size: dirSize(p)})
+					if remove {
+						if err := os.RemoveAll(p); err != nil {
+							slog.Warn("删除转换临时目录失败", "path", rel, "error", err)
+						}
+					}
+				}
+				// 子树已经整体处理过，不再往里走，
+				// 否则里面每个文件都会被单独报一次「孤儿」。
+				return fs.SkipDir
+			}
 			return nil
 		}
 		// 符号链接不跟：它可能指向根目录之外，删它等于删别处的文件。
 		if d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		rel, err := filepath.Rel(absRoot, p)
-		if err != nil {
-			return nil
-		}
-		rel = filepath.ToSlash(rel)
 		fi, err := d.Info()
 		if err != nil {
 			return nil
@@ -244,6 +276,22 @@ func scan(root string, refs map[string]struct{}, age time.Duration, remove bool)
 	sort.Strings(rep.Missing)
 	sort.Slice(rep.Orphans, func(i, j int) bool { return rep.Orphans[i].Path < rep.Orphans[j].Path })
 	return rep
+}
+
+// dirSize 算一棵子树的总字节数，只用于报告里「删掉能省多少」。
+// 读不到的条目按 0 计，不中断统计。
+func dirSize(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
 }
 
 func countProblems(r report) int {

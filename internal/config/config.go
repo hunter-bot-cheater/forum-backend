@@ -45,6 +45,15 @@ type ResourceConfig struct {
 	// AccelPrefix 非空时下载交给 Nginx 发字节，Go 只回一个 X-Accel-Redirect 头。
 	// 留空表示由 Go 自己发文件，本机开发够用，但会占住一个后端连接直到传完。
 	AccelPrefix string `mapstructure:"accel_prefix"`
+	// ConvertBin 是 LibreOffice 的 soffice 路径，例如 /usr/bin/soffice。
+	// 配置了它，.ppt / .doc 上传后会在后台转一份 PDF 供页内预览；
+	// 留空表示不做转换，这两种文件只给下载按钮。
+	// 本机开发一般没有 LibreOffice，留空即可。
+	ConvertBin string `mapstructure:"convert_bin"`
+	// ConvertMaxBytes 是允许转换的单文件上限（字节），默认 10 MB。
+	// 超过的文件不转：LibreOffice 转一份 17 MB 的课件要 3 分钟、近 500 MB 内存，
+	// 这台 2 核 1.7G 的机器经不起，宁可让用户下载看。
+	ConvertMaxBytes int64 `mapstructure:"convert_max_bytes"`
 }
 
 // PoolConfig 是 2D 台球对战的外部依赖配置。
@@ -312,6 +321,11 @@ func Load() (*Config, error) {
 	// 默认空：本机开发由 Go 直接发文件，不依赖 Nginx。
 	// 生产配置里写 /_files，配合 locations.conf 的 internal alias。
 	v.SetDefault("resource.accel_prefix", "")
+	// 默认空：没装 LibreOffice 的机器不转老格式。
+	// 生产的 config.yaml 里写 /usr/bin/soffice（镜像里已装好）。
+	v.SetDefault("resource.convert_bin", "")
+	// 10 MB 是这台 2 核 1.7G 机器的实测安全线，理由见 internal/resource/convert.go。
+	v.SetDefault("resource.convert_max_bytes", 10<<20)
 
 	// 1200 万像素对应 4000×3000，手机原图的常见尺寸。
 	// 挡住的是「几百 KB 的 PNG 解出几亿像素」这类解压炸弹。

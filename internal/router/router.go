@@ -278,10 +278,12 @@ func New(deps Deps) (*gin.Engine, error) {
 	// 数据卷没挂上应该让服务起不来，而不是等第一个传课件的人吃一个 500。
 	// 管理员判定与 /users/me 共用同一份白名单，前端菜单和后端权限才不会打架。
 	resourceSvc, err := resource.NewService(deps.DB, userSvc, resource.Config{
-		Dir:            deps.Resource.Dir,
-		MaxBytes:       deps.Resource.MaxBytes,
-		UserQuotaBytes: deps.Resource.UserQuotaBytes,
-		AccelPrefix:    deps.Resource.AccelPrefix,
+		Dir:             deps.Resource.Dir,
+		MaxBytes:        deps.Resource.MaxBytes,
+		UserQuotaBytes:  deps.Resource.UserQuotaBytes,
+		AccelPrefix:     deps.Resource.AccelPrefix,
+		ConvertBin:      deps.Resource.ConvertBin,
+		ConvertMaxBytes: deps.Resource.ConvertMaxBytes,
 	})
 	if err != nil {
 		return nil, err
@@ -496,6 +498,9 @@ func New(deps Deps) (*gin.Engine, error) {
 		api.GET("/resources", resourceHandler.SearchResources)
 		api.GET("/resources/:id", resourceHandler.Detail)
 		api.GET("/resources/:id/file", resourceHandler.File)
+		// /preview 与 /file 分开：前者读派生 PDF（.ppt/.doc 转出来的），
+		// 后者永远给原件。两者都公开，因为看预览本身就不需要登录。
+		api.GET("/resources/:id/preview", resourceHandler.Preview)
 
 		// ——公告—— 公开读：来的人不管登没登录都该先看到这份说明。
 		api.GET("/announcement", announcementHandler.Current)

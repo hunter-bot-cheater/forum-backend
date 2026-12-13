@@ -85,3 +85,10 @@ resource:
   max_bytes: 31457280
   user_quota_bytes: 314572800
   accel_prefix: "/_files"
+  # 老格式（.ppt / .doc）上传后在后台转一份 PDF 供页内预览。
+  # 镜像里已经装好 LibreOffice 与中文字体，这里指向它的命令即可；
+  # 留空表示不做转换，那两种文件就只给下载按钮。
+  convert_bin: "/usr/bin/soffice"
+  # 10 MB 以上不转。实测 7 MB 的课件峰值 341 MB / 8 秒，
+  # 17 MB 的要 497 MB / 3 分钟，这台 2 核 1.7G 的机器只到前者还留得住余量。
+  convert_max_bytes: 10485760

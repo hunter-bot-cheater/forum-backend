@@ -406,6 +406,37 @@ func (h *Handler) File(c *gin.Context) {
 	http.ServeFile(c.Writer, c.Request, abs)
 }
 
+// Preview 处理 GET /api/resources/:id/preview。
+//
+// 和 File 共用两种发字节方式（Nginx X-Accel 或 Go 直发），区别只有三点：
+// 读的是派生文件（老格式转好的 PDF），老格式没有派生文件就回原件；
+// Content-Type 用 service 给的，转换产物固定 application/pdf；
+// 永远是 inline，且不计下载数（预览是「点开看一眼」）。
+func (h *Handler) Preview(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+
+	target, err := h.svc.PreviewFile(c.Request.Context(), id)
+	if err != nil {
+		httputil.MapServiceError(c, "resource preview", err)
+		return
+	}
+
+	c.Header("Content-Type", target.Mime)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Disposition", contentDisposition("inline", target.Filename))
+	c.Header("Cache-Control", "private, max-age=300")
+
+	if accel := h.svc.AccelPrefix(); accel != "" {
+		c.Header("X-Accel-Redirect", accel+"/"+strings.TrimPrefix(target.Rel, "/"))
+		c.Status(http.StatusOK)
+		return
+	}
+	http.ServeFile(c.Writer, c.Request, target.Abs)
+}
+
 // parseID 取并校验路径上的 :id。
 // 失败时已经写过 400 响应，调用方直接 return。
 func parseID(c *gin.Context) (uint, bool) {
