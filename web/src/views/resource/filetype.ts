@@ -104,16 +104,40 @@ export function extTone(ext: string): 'doc' | 'image' | 'zip' {
   return 'doc'
 }
 
-// previewKind 把服务端的 preview 字段翻成页面能直接用的三种形态。
+// previewKind 把服务端的 preview 字段翻成页面能直接用的几种形态。
 //
-// 服务端给的是 "image" / "pdf" / "none"，这里多返回一个 "unsupported"：
-// 浏览器打不开的格式（docx、zip）在页面上要说「下载后查看」，
-// 而不是留一块空白让人以为加载失败。
-export type PreviewKind = 'image' | 'pdf' | 'unsupported'
+// 服务端给的是 "image" / "pdf" / "office" / "text" / "none"，这里多返回一个
+// "unsupported"：浏览器打不开的格式（zip、xls、老版本 doc/ppt）在页面上要说
+// 「下载后查看」，而不是留一块空白让人以为加载失败。
+//
+// office 这一档是「前端解析」：docx-preview / pptx-preview 在浏览器里把文件
+// 拆成 HTML 渲染，还原度是近似的（字体、图表、动画会走样），
+// 但换来的是服务端不需要装 LibreOffice——这台机器只有 2 核 1.7G，
+// 一次转换就能把内存吃干净。写清楚「近似还原」比假装完美更重要。
+export type PreviewKind = 'image' | 'pdf' | 'office' | 'text' | 'unsupported'
 
 export function previewKind(preview: string): PreviewKind {
-  if (preview === 'image' || preview === 'pdf') {
+  if (
+    preview === 'image' ||
+    preview === 'pdf' ||
+    preview === 'office' ||
+    preview === 'text'
+  ) {
     return preview
   }
   return 'unsupported'
+}
+
+// officeFlavor 决定用哪个解析库。两种都是 zip + XML，但结构完全不同：
+// 拿 pptx-preview 去读 docx 只会得到一片空白。
+export type OfficeFlavor = 'pptx' | 'docx'
+
+export function officeFlavor(ext: string): OfficeFlavor | null {
+  if (ext === '.pptx') {
+    return 'pptx'
+  }
+  if (ext === '.docx') {
+    return 'docx'
+  }
+  return null
 }

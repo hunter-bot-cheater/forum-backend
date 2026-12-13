@@ -68,7 +68,13 @@ type fileSpec struct {
 	mime string
 	kind fileKind
 	// preview 告诉前端能不能在页面里直接看：
-	// "image" 用 img，"pdf" 用 pdf.js，"none" 只给下载按钮。
+	// "image" 用 img，"pdf" 用 iframe 内置阅读器，
+	// "office" 交前端解析（docx-preview / pptx-preview），
+	// "text" 按纯文本展示，"none" 只给下载按钮。
+	//
+	// 这里只声明「这类文件浏览器侧有可能读得动」，真正读不读得动由前端判断：
+	// 加密的 docx、版式过怪的 pptx 会解析失败，那时前端回落到下载，
+	// 服务端不做转换，也就不需要为此背一份 700MB 的 LibreOffice。
 	preview string
 }
 
@@ -87,11 +93,11 @@ var allowedFiles = map[string]fileSpec{
 	".doc":  {mime: "application/msword", kind: kindOLE, preview: "none"},
 	".xls":  {mime: "application/vnd.ms-excel", kind: kindOLE, preview: "none"},
 	".ppt":  {mime: "application/vnd.ms-powerpoint", kind: kindOLE, preview: "none"},
-	".docx": {mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", kind: kindZip, preview: "none"},
+	".docx": {mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", kind: kindZip, preview: "office"},
 	".xlsx": {mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", kind: kindZip, preview: "none"},
-	".pptx": {mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation", kind: kindZip, preview: "none"},
-	".txt":  {mime: "text/plain", kind: kindText, preview: "none"},
-	".md":   {mime: "text/markdown", kind: kindText, preview: "none"},
+	".pptx": {mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation", kind: kindZip, preview: "office"},
+	".txt":  {mime: "text/plain", kind: kindText, preview: "text"},
+	".md":   {mime: "text/markdown", kind: kindText, preview: "text"},
 	".zip":  {mime: "application/zip", kind: kindZip, preview: "none"},
 }
 

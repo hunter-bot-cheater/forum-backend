@@ -33,10 +33,12 @@
       <p v-if="item.description" class="item__desc">{{ item.description }}</p>
 
       <!-- 预览区。
-           图片与 PDF 直接在页面里看：课件大多数是 PDF，先下载再打开要多两步，
-           而这里只是「扫一眼是不是我要的那份」。
-           其余格式（docx、zip）浏览器打不开，就给一个明确的说明 + 下载按钮，
-           不要留一块空白让人以为加载失败。 -->
+           图片、PDF、Office 直接在页面里看：课件大多数是 PDF/PPT，
+           先下载再打开要多两步，而这里只是「扫一眼是不是我要的那份」。
+           Office 走浏览器内解析（见 components/OfficePreview.vue），
+           还原度是近似的，页面里已经写清楚了。
+           其余格式（zip、xls、老版 doc/ppt）浏览器打不开，就给一个明确的说明
+           + 下载按钮，不要留一块空白让人以为加载失败。 -->
       <el-card shadow="never" class="item__viewer" :body-style="{ padding: '0' }">
         <div v-if="kind === 'image'" class="item__image">
           <img :src="fileURL" :alt="item.title" />
@@ -55,6 +57,27 @@
           <iframe :src="fileURL" :title="item.title" />
         </div>
 
+        <OfficePreview
+          v-else-if="kind === 'office' && officeFlavor(item.ext)"
+          :url="fileURL"
+          :download-url="resourceFileUrl(item.id, true)"
+          :ext="item.ext"
+          :size="item.size"
+        />
+
+        <div v-else-if="kind === 'text'" class="item__text">
+          <p v-if="textState === 'loading'" class="item__text-hint">正在读取…</p>
+          <p v-else-if="textState === 'error'" class="item__text-hint">
+            这份文本没能读出来，点上面的「下载」用记事本打开。
+          </p>
+          <template v-else>
+            <pre class="item__text-body">{{ textBody }}</pre>
+            <p v-if="textCut" class="item__text-hint">
+              文件较长，只显示了前 20 万字符，完整内容请下载查看。
+            </p>
+          </template>
+        </div>
+
         <el-empty v-else class="item__unsupported" :image-size="80" description="这个格式浏览器打不开，下载后查看">
           <el-button type="primary" :icon="Download" @click="download">下载文件</el-button>
         </el-empty>
@@ -68,7 +91,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Download } from '@element-plus/icons-vue'
@@ -82,7 +105,8 @@ import {
 } from '@/api/resource'
 import { useUserStore } from '@/store/modules/user'
 import { formatBytes, formatRelativeTime } from '@/utils/format'
-import { extLabel, extTone, previewKind } from './filetype'
+import OfficePreview from '@/components/OfficePreview.vue'
+import { extLabel, extTone, officeFlavor, previewKind } from './filetype'
 
 const props = defineProps<{ id: string }>()
 
@@ -100,6 +124,42 @@ const kind = computed(() => previewKind(item.value?.preview ?? 'none'))
 // 预览用直链，不带 dl：带 dl 会让服务端回 attachment，
 // iframe 与 img 拿到 attachment 响应会直接触发下载，页面上什么都不显示。
 const fileURL = computed(() => (item.value ? resourceFileUrl(item.value.id) : ''))
+
+// 纯文本（txt / md）单独走一条：这两种文件不该为了「看一眼」触发下载。
+// 200k 字符是显示上限——一份 30MB 的 txt 会把 <pre> 撑成一万多屏，
+// 浏览器排版会直接卡住；超出部分提示下载。
+const TEXT_LIMIT = 200_000
+const textState = ref<'idle' | 'loading' | 'error' | 'done'>('idle')
+const textBody = ref('')
+const textCut = ref(false)
+let textController: AbortController | null = null
+
+async function loadText() {
+  textController?.abort()
+  textState.value = 'idle'
+  textBody.value = ''
+  textCut.value = false
+  if (!item.value || kind.value !== 'text') {
+    return
+  }
+  textController = new AbortController()
+  textState.value = 'loading'
+  try {
+    const resp = await fetch(fileURL.value, { signal: textController.signal })
+    if (!resp.ok) {
+      throw new Error('读取失败：' + String(resp.status))
+    }
+    const raw = await resp.text()
+    textCut.value = raw.length > TEXT_LIMIT
+    textBody.value = textCut.value ? raw.slice(0, TEXT_LIMIT) : raw
+    textState.value = 'done'
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return
+    }
+    textState.value = 'error'
+  }
+}
 
 const canDelete = computed(() => {
   if (!item.value || !user.token) {
@@ -135,6 +195,8 @@ async function load() {
   } finally {
     loading.value = false
   }
+  // 文本预览要再拉一次文件内容，跟着详情一起触发，但它失败不影响整页。
+  void loadText()
 }
 
 function download() {
@@ -183,6 +245,10 @@ watch(
 
 onMounted(() => {
   void load()
+})
+
+onBeforeUnmount(() => {
+  textController?.abort()
 })
 </script>
 
@@ -339,6 +405,29 @@ onMounted(() => {
 .item__pdf-bar a {
   flex: none;
   color: var(--fs-primary);
+}
+
+.item__text {
+  padding: 14px 16px 16px;
+}
+
+/* 文本按原样保留换行与缩进：md / txt 里的代码块、表格对齐全靠空格，
+   一旦折行重排就读不出层次了。横向允许滚动，别硬折。 */
+.item__text-body {
+  margin: 0;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--fs-text-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.item__text-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--fs-text-3);
 }
 
 .item__unsupported {

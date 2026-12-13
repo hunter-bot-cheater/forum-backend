@@ -6,6 +6,7 @@ import {
   extTone,
   fileExt,
   isAllowedFile,
+  officeFlavor,
   previewKind,
   validatePick,
 } from './filetype'
@@ -106,9 +107,11 @@ describe('extTone', () => {
 })
 
 describe('previewKind', () => {
-  it('认识的两种直接透传', () => {
+  it('认识的直接透传', () => {
     expect(previewKind('image')).toBe('image')
     expect(previewKind('pdf')).toBe('pdf')
+    expect(previewKind('office')).toBe('office')
+    expect(previewKind('text')).toBe('text')
   })
 
   it('其余一律按「下载后查看」处理', () => {
@@ -116,5 +119,20 @@ describe('previewKind', () => {
     expect(previewKind('')).toBe('unsupported')
     // 服务端将来加了新值而前端还没跟上时，不能白屏，要落到 unsupported。
     expect(previewKind('video')).toBe('unsupported')
+  })
+})
+
+describe('officeFlavor', () => {
+  it('两种 OOXML 分开，别拿错解析器', () => {
+    expect(officeFlavor('.pptx')).toBe('pptx')
+    expect(officeFlavor('.docx')).toBe('docx')
+  })
+
+  it('老版 Office 与其它格式不给解析器', () => {
+    // .ppt/.doc 是 OLE 复合文档，前端两个库都读不了，只能下载。
+    expect(officeFlavor('.ppt')).toBeNull()
+    expect(officeFlavor('.doc')).toBeNull()
+    expect(officeFlavor('.xlsx')).toBeNull()
+    expect(officeFlavor('.pdf')).toBeNull()
   })
 })
