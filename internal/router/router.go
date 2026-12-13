@@ -331,10 +331,14 @@ func New(deps Deps) (*gin.Engine, error) {
 	// 两者都是一次几十 MB 的写盘，但一个人一天换好几次头像很正常，
 	// 一晚上往课程板块里补十几份课件也很正常。共用一桶时，
 	// 传完头像转头传课件就会撞上 429。
-	// 容量 6、每 10 秒补一个：连传六份够用，刷盘的人补不回来。
+	//
+	// 容量 20、每秒补半个（每 2 秒一个）：前端一次最多收 20 个文件，
+	// 「把一学期的课件拖进来」不该在第七个撞上 429——之前容量 6 就是这么坏的，
+	// 而且批量上传时每个文件都是独立请求，用户会看到「前 6 个成了，后面全红」。
+	// 20 的突发也不算放水：单用户配额 300 MB 兜着，传满 20 个 30 MB 就到顶了。
 	resourceLimit, err := middleware.RateLimit(deps.Redis, middleware.RateLimitConfig{
-		Capacity:  6,
-		Rate:      0.1,
+		Capacity:  20,
+		Rate:      0.5,
 		KeyPrefix: deps.RateLimit.KeyPrefix + "resource:",
 	})
 	if err != nil {
