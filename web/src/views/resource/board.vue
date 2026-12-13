@@ -111,9 +111,11 @@
       <el-button @click="router.push('/resources')">返回全部板块</el-button>
     </el-empty>
 
-    <!-- 上传弹窗。选文件 → 校验 → 传。三道校验的分工：
-         这里挡「选错文件」（未等上传就提示）、服务端挡「内容是假的」，
-         拦截器负责把服务端的 413/415 文案原样弹出来。 -->
+    <!-- 上传弹窗。选文件（可多选、可一次拖进来一批）→ 预校验 → 排队传。
+         三道校验的分工：这里挡「选错文件」（未等上传就提示）、
+         服务端挡「内容是假的」，拦截器负责把服务端的 413/415 文案原样弹出来。
+         批量时每个文件各有一行状态，失败的那几个留下来可以单独重试，
+         不会因为第 7 个坏了就把前 6 个的成果一起丢掉。 -->
     <el-dialog
       v-model="uploadVisible"
       title="上传资料"
@@ -126,38 +128,65 @@
       <el-upload
         ref="uploadRef"
         drag
+        multiple
         :auto-upload="false"
-        :limit="1"
-        :on-change="onPick"
-        :on-exceed="onExceed"
         :show-file-list="false"
+        :on-change="onPick"
         accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.zip"
       >
         <el-icon class="up__icon"><UploadFilled /></el-icon>
         <div class="up__text">把文件拖到这里，或<em>点击选择</em></div>
-        <div class="up__hint">支持 PDF、图片、Office 文档、TXT、ZIP，单个不超过 30 MB</div>
+        <div class="up__hint">支持 PDF、图片、Office 文档、TXT、ZIP，单个不超过 30 MB，可一次选多个</div>
       </el-upload>
 
-      <div v-if="picked" class="up__picked">
-        <span class="doc-row__ext" :class="'is-' + extTone(fileExt(picked.name))">
-          {{ extLabel(fileExt(picked.name)) }}
-        </span>
-        <div class="up__picked-main">
-          <span class="up__picked-name">{{ picked.name }}</span>
-          <span class="up__picked-size">{{ formatBytes(picked.size) }}</span>
-        </div>
-        <el-button v-if="!uploading" text size="small" @click="clearPick">换一个</el-button>
+      <ul v-if="jobs.length" class="up__list">
+        <li v-for="job in jobs" :key="job.id" class="up__item" :class="'is-' + job.status">
+          <span class="doc-row__ext" :class="'is-' + extTone(fileExt(job.file.name))">
+            {{ extLabel(fileExt(job.file.name)) }}
+          </span>
+          <div class="up__item-main">
+            <div class="up__item-line">
+              <span class="up__item-name" :title="job.file.name">{{ job.file.name }}</span>
+              <span class="up__item-size">{{ formatBytes(job.file.size) }}</span>
+            </div>
+            <!-- 进度条只在「这一行正在传」时出现：批量时每行都有进度条的话，
+                 满屏都在动，反而看不出还剩多少。 -->
+            <el-progress
+              v-if="job.status === 'uploading'"
+              class="up__item-bar"
+              :percentage="job.progress"
+              :stroke-width="4"
+              :show-text="false"
+            />
+            <p v-else-if="job.status === 'failed'" class="up__item-err">{{ job.error }}</p>
+          </div>
+          <span class="up__item-tag" :class="'is-' + job.status">{{ statusText(job) }}</span>
+          <el-button
+            v-if="!uploading && job.status !== 'uploading'"
+            text
+            size="small"
+            class="up__item-x"
+            title="从列表里移除"
+            @click="removeJob(job.id)"
+          >
+            <el-icon><Close /></el-icon>
+          </el-button>
+        </li>
+      </ul>
+
+      <!-- 整批进度：传多个时，单行进度条看不出「这一批还剩几份」。 -->
+      <div v-if="uploading && jobs.length > 1" class="up__overall">
+        <el-progress :percentage="overallProgress" :stroke-width="6" :show-text="false" />
+        <span class="up__overall-text">{{ doneCount }} / {{ jobs.length }} 份</span>
       </div>
 
-      <!-- 进度条只在真正上传时出现。百分比由浏览器算（axios 的 onUploadProgress），
-           服务端在收完之前不会回任何东西。 -->
-      <el-progress v-if="uploading" class="up__progress" :percentage="progress" :stroke-width="6" />
-
-      <el-form label-position="top" class="up__form">
-        <el-form-item label="标题（选填，留空就用文件名）">
+      <el-form v-if="jobs.length" label-position="top" class="up__form">
+        <!-- 只有一个文件时才问标题：一次传 8 份课件时，让人挨个想标题
+             就是逼他要么乱填、要么放弃批量。多文件时标题按服务端规则取文件名。 -->
+        <el-form-item v-if="jobs.length === 1" label="标题（选填，留空就用文件名）">
           <el-input v-model="form.title" maxlength="60" show-word-limit placeholder="例如：第 3 章 缓冲区溢出" />
         </el-form-item>
-        <el-form-item label="说明（选填）">
+        <el-form-item :label="jobs.length > 1 ? '说明（选填，会写进这一批每一份）' : '说明（选填）'">
           <el-input
             v-model="form.description"
             type="textarea"
@@ -171,9 +200,18 @@
       </el-form>
 
       <template #footer>
-        <el-button :disabled="uploading" @click="uploadVisible = false">取消</el-button>
-        <el-button type="primary" :loading="uploading" :disabled="!picked" @click="submitUpload">
-          上传
+        <el-button v-if="uploading" @click="stopUpload">取消上传</el-button>
+        <el-button v-else @click="uploadVisible = false">关闭</el-button>
+        <el-button v-if="!uploading && failedCount > 0" type="warning" @click="retryUpload">
+          重试 {{ failedCount }} 个
+        </el-button>
+        <el-button
+          v-if="!uploading"
+          type="primary"
+          :disabled="pendingCount === 0"
+          @click="startUpload"
+        >
+          {{ pendingCount > 1 ? '上传 ' + pendingCount + ' 个文件' : '上传' }}
         </el-button>
       </template>
     </el-dialog>
@@ -194,9 +232,10 @@ import {
   type Board,
   type Resource,
 } from '@/api/resource'
+import { useUploadQueue, type UploadJob } from '@/composables/uploadQueue'
 import { useUserStore } from '@/store/modules/user'
 import { formatBytes, formatRelativeTime } from '@/utils/format'
-import { extLabel, extTone, fileExt, validatePick } from './filetype'
+import { extLabel, extTone, fileExt } from './filetype'
 
 const props = defineProps<{ id: string }>()
 
@@ -218,11 +257,25 @@ const draft = ref('')
 const keyword = ref('')
 
 const uploadVisible = ref(false)
-const uploading = ref(false)
-const progress = ref(0)
-const picked = ref<File | null>(null)
 const uploadRef = ref<UploadInstance>()
 const form = reactive({ title: '', description: '' })
+
+// 批量上传队列（并发、逐文件状态、取消、重试）在 composable 里，
+// 页面只负责「选文件」与「传完之后刷新列表」这两件事。
+const {
+  jobs,
+  running: uploading,
+  add: addToQueue,
+  remove: removeJob,
+  clear: clearQueue,
+  retryFailed,
+  stop: stopQueue,
+  start: runQueue,
+  pendingCount,
+  doneCount,
+  failedCount,
+  overallProgress,
+} = useUploadQueue()
 
 // 弹窗宽度用 min() 而不是固定 480px：Element Plus 会把 width 原样写进内联样式，
 // 390px 的手机上 480px 会横向溢出，右侧的关闭按钮和「上传」都被切在屏幕外。
@@ -305,41 +358,56 @@ function goLogin() {
   void router.push({ path: '/login', query: { redirect: '/resources/' + props.id } })
 }
 
-// onPick 在选中文件后立刻校验，不合格直接清空选择。
-// 不这样的话，用户要等 30 MB 传完才被告知「格式不支持」。
+// onPick 每次拖进来一个文件就调一次：一次拖 8 个就是 8 次。
+// 校验在入队时做，不合格的当场拦下——不能让用户等 30 MB 传完才被告知「格式不支持」。
+//
+// 被拒的提示攒到同一轮事件循环结束再弹一条：一次拖 8 个错 5 个的话，
+// 连弹 5 条红条会把上面的文件列表顶出屏幕，用户反而看不到加进来了几个。
+let rejected: string[] = []
+let rejectTimer: ReturnType<typeof setTimeout> | null = null
+
+function flushRejected() {
+  rejectTimer = null
+  const list = rejected
+  rejected = []
+  if (list.length === 0) {
+    return
+  }
+  if (list.length === 1) {
+    ElMessage.warning(list[0])
+    return
+  }
+  ElMessage.warning(`${list.length} 个文件没加进来：${list[0]} 等`)
+}
+
+function noteRejected(name: string, reason: string) {
+  rejected.push(`${name}：${reason}`)
+  if (!rejectTimer) {
+    rejectTimer = setTimeout(flushRejected, 0)
+  }
+}
+
 function onPick(file: UploadFile) {
   if (!file.raw) {
     return
   }
-  const problem = validatePick({ name: file.raw.name, size: file.raw.size })
-  if (problem) {
-    ElMessage.warning(problem)
-    clearPick()
-    return
+  const result = addToQueue([file.raw])
+  for (const item of result.rejected) {
+    noteRejected(item.name, item.reason)
   }
-  picked.value = file.raw
 }
 
-// onExceed 处理「已经选了一个还再拖一个进来」。
-// el-upload 的 limit=1 默认什么都不做，看起来像拖拽失灵；
-// 这里直接替换成新文件，符合「我就是想换一个」的直觉。
-function onExceed(files: File[]) {
-  const next = files[0]
-  if (!next) {
-    return
+function statusText(job: UploadJob): string {
+  switch (job.status) {
+    case 'pending':
+      return '等待'
+    case 'uploading':
+      return job.progress + '%'
+    case 'done':
+      return '完成'
+    default:
+      return '失败'
   }
-  const problem = validatePick({ name: next.name, size: next.size })
-  if (problem) {
-    ElMessage.warning(problem)
-    return
-  }
-  picked.value = next
-  uploadRef.value?.clearFiles()
-}
-
-function clearPick() {
-  picked.value = null
-  uploadRef.value?.clearFiles()
 }
 
 function openUpload() {
@@ -351,37 +419,54 @@ function openUpload() {
 }
 
 function resetUpload() {
-  picked.value = null
-  progress.value = 0
+  clearQueue()
   form.title = ''
   form.description = ''
   uploadRef.value?.clearFiles()
 }
 
-async function submitUpload() {
-  const file = picked.value
-  if (!file) {
+async function startUpload() {
+  if (uploading.value || pendingCount.value === 0) {
     return
   }
-  uploading.value = true
-  progress.value = 0
-  try {
-    await uploadResource(boardID.value, file, form.title, form.description, (p) => {
-      progress.value = p
-    })
-    // 完成后补到 100：onUploadProgress 在发出最后一字节时就到 99 了，
-    // 剩下的是服务端写盘与入库，那段时间进度条停着会让人以为卡住。
-    progress.value = 100
-    uploadVisible.value = false
-    ElMessage.success('已上传')
+  // 只有一个文件时才用用户填的标题；批量时标题留空，由服务端按文件名兜底。
+  const single = jobs.value.length === 1
+  await runQueue((file, hooks) =>
+    uploadResource(boardID.value, file, single ? form.title : '', form.description, {
+      onProgress: hooks.onProgress,
+      signal: hooks.signal,
+      // 批量时错误写在每一行后面，不要再叠十条全局红条。
+      quiet: true,
+    }),
+  )
+
+  if (doneCount.value > 0) {
     // 新资料排在第一页第一条；用户在第 3 页传完却看不到结果会很困惑。
     page.value = 1
     await Promise.all([loadBoard(), loadList()])
-  } catch {
-    // 413 / 415 / 429 的文案由拦截器弹出，这里只收回 loading。
-  } finally {
-    uploading.value = false
   }
+  if (failedCount.value > 0) {
+    // 窗口留着：每一行都写着失败原因（超配额、限流、格式不对），
+    // 用户能直接点「重试 N 个」，不用重新选一遍文件。
+    ElMessage.warning(
+      doneCount.value > 0
+        ? `已上传 ${doneCount.value} 份，${failedCount.value} 份失败，可点「重试」`
+        : '全部失败，原因见每份文件后面',
+    )
+    return
+  }
+  ElMessage.success(doneCount.value > 1 ? `已上传 ${doneCount.value} 份资料` : '已上传')
+  uploadVisible.value = false
+}
+
+async function retryUpload() {
+  retryFailed()
+  await startUpload()
+}
+
+function stopUpload() {
+  stopQueue()
+  ElMessage.info('已取消，没传完的可以点「重试」')
 }
 
 async function remove(item: Resource) {
@@ -658,24 +743,41 @@ html:not(.is-scrolling) .doc-row:hover .doc-row__title,
   color: var(--fs-text-3);
 }
 
-.up__picked {
+/* 待传列表。最多 20 条，超过就滚动——弹窗不能因为一次拖进来 20 个文件
+   长到比屏幕还高，底部的「上传」按钮会被推到看不见的地方。 */
+.up__list {
+  max-height: 232px;
+  margin: 12px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.up__item {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 12px;
-  padding: 8px 10px;
-  background: var(--fs-surface-hover);
+  padding: 7px 8px;
   border-radius: var(--fs-radius);
 }
 
-.up__picked-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
+/* 只给正在传的那行铺底色：整列都上色的话，看不出当前进度落在哪儿。 */
+.up__item.is-uploading {
+  background: var(--fs-surface-hover);
 }
 
-.up__picked-name {
+.up__item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.up__item-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.up__item-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -683,13 +785,64 @@ html:not(.is-scrolling) .doc-row:hover .doc-row__title,
   color: var(--fs-text-1);
 }
 
-.up__picked-size {
+.up__item-size {
+  flex: none;
   font-size: 12px;
   color: var(--fs-text-3);
 }
 
-.up__progress {
-  margin-top: 10px;
+.up__item-bar {
+  margin-top: 4px;
+}
+
+.up__item-err {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--el-color-danger);
+}
+
+.up__item-tag {
+  flex: none;
+  min-width: 34px;
+  font-size: 12px;
+  text-align: right;
+  color: var(--fs-text-3);
+}
+
+.up__item-tag.is-done {
+  color: var(--el-color-success);
+}
+
+.up__item-tag.is-failed {
+  color: var(--el-color-danger);
+}
+
+/* 叉号平时占位但很淡，指针移上去才明显：一整列实心图标会像「删除」按钮阵。 */
+.up__item-x {
+  flex: none;
+  color: var(--fs-text-3);
+  opacity: 0.65;
+}
+
+.up__item-x:hover {
+  opacity: 1;
+}
+
+.up__overall {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.up__overall :deep(.el-progress) {
+  flex: 1;
+}
+
+.up__overall-text {
+  flex: none;
+  font-size: 12px;
+  color: var(--fs-text-3);
 }
 
 .up__form {

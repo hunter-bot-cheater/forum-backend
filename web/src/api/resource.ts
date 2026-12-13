@@ -1,3 +1,4 @@
+import axios from 'axios'
 import request from '@/utils/request'
 
 // 本文件是后端 internal/resource 的镜像，字段名保持 snake_case。
@@ -160,12 +161,25 @@ export function resourceFileUrl(id: number, download = false): string {
 //
 // onProgress 用于上传进度条。只有浏览器能算「已发送字节 / 总字节」，
 // 服务端在收完之前不会回任何东西，所以进度条必须由前端自己驱动。
+//
+// quiet 关掉全局错误提示：批量上传时十个文件同时失败，会叠出十条红条，
+// 而每条错因（超配额、限流、格式不对）已经写在那一行文件后面了。
+// 这里自己把服务端的 message 转成 Error 抛出去，队列那边直接显示。
+//
+// signal 让「取消」真的能停下正在传的那几个：不传的话 axios 会一直发到完，
+// 用户点了取消还在偷偷占带宽。
+export interface UploadResourceOptions {
+  onProgress?: (percent: number) => void
+  quiet?: boolean
+  signal?: AbortSignal
+}
+
 export function uploadResource(
   boardId: number,
   file: File,
   title: string,
   description: string,
-  onProgress?: (percent: number) => void,
+  options: UploadResourceOptions = {},
 ) {
   const form = new FormData()
   // 文件名单独带上：服务端从 multipart 的 filename 里取原始名字，
@@ -182,8 +196,10 @@ export function uploadResource(
     method: 'post',
     data: form,
     timeout: 300000,
+    quiet: options.quiet,
+    signal: options.signal,
     onUploadProgress: (event) => {
-      if (!onProgress) {
+      if (!options.onProgress) {
         return
       }
       // total 在部分浏览器上是 undefined（没有 Content-Length 时）。
@@ -192,7 +208,16 @@ export function uploadResource(
         return
       }
       const percent = Math.floor((event.loaded / event.total) * 100)
-      onProgress(Math.min(99, percent))
+      options.onProgress(Math.min(99, percent))
     },
+  }).catch((err: unknown) => {
+    // 静默模式下没人弹提示，错误文案会直接显示在那一行文件后面，
+    // 所以这里把 axios 的「Request failed with status code 413」
+    // 换成服务端给的人话（「文件不能超过 30 MB」）。
+    if (axios.isCancel(err)) {
+      throw new Error('已取消')
+    }
+    const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+    throw new Error(message || (err instanceof Error ? err.message : '上传失败'))
   })
 }
