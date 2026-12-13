@@ -46,6 +46,14 @@ services:
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes"]
     volumes:
       - redis-data:/data
+    # 这个服务原本没配日志上限：redis 平时话不多，但一旦开始刷
+    # 「MISCONF / 内存不足 / 复制断开」就会几十 MB 一小时地写，
+    # 40G 的系统盘经不起几个月。与其它服务保持一致。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 10s
