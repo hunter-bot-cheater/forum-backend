@@ -295,11 +295,15 @@ func (s *Service) backfillConversions() {
 	time.Sleep(15 * time.Second)
 
 	var rows []model.Resource
+	// 条件是「还没转成」。把 pending 也算进来是有意的：
+	// 进程在转换途中被杀（或者上一次因为路径 bug 卡住）会留下永远 pending 的行，
+	// 只有重启时把它们重新捞出来，这些资料才不会一直停在「正在转换」。
+	// 代价是每次重启都会重试一遍失败的文件，重试本身只花一次转换的时间，可以接受。
 	err := s.db.
-		Select("id", "ext", "size", "sha256", "storage_path").
+		Select("id", "ext", "size", "sha256", "storage_path", "preview_state").
 		Where("deleted_at IS NULL").
 		Where("ext IN ?", []string{".ppt", ".doc"}).
-		Where("preview_state = '' OR preview_state = ?", previewFailed).
+		Where("preview_state <> ?", previewReady).
 		Find(&rows).Error
 	if err != nil {
 		log.Printf("resource: 补转查询失败: %v", err)
